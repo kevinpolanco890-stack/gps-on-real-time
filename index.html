@@ -9,6 +9,14 @@
 <meta name="theme-color" content="#070D19">
 <script>
 (function(){try{var t=localStorage.getItem('gps_theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();
+(function(){
+  try{
+    var dt=localStorage.getItem('gps_ac_debug_token');
+    if(!dt){dt=(window.crypto&&crypto.randomUUID?crypto.randomUUID():'12345678-1234-4123-8123-123456789012');localStorage.setItem('gps_ac_debug_token',dt);}
+    self.FIREBASE_APPCHECK_DEBUG_TOKEN=dt;
+    window._AC_DEBUG_TOKEN=dt;
+  }catch(e){self.FIREBASE_APPCHECK_DEBUG_TOKEN=true}
+})();
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
@@ -17,6 +25,7 @@
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-check-compat.js"></script>
 <style>
 :root{
   --bg:#000000; --surface:#1C1C1E; --surface-2:#2C2C2E; --surface-3:#3A3A3C;
@@ -221,7 +230,7 @@ main{max-width:680px;margin:0 auto;padding:0 14px calc(112px + env(safe-area-ins
 <div id="pr"></div>
 <script>
 /* ============================================================
-   GPS ON REAL TIME — app.js (single-file PWA)
+   GPS ON REAL TIME — app.js (single-file PWA corregido)
    ============================================================ */
 
 const firebaseConfig={
@@ -234,9 +243,18 @@ const firebaseConfig={
   appId:"1:710464921188:web:1ed1b4fde2aebc1e668971"
 };
 
-let fbApp=null,fbAuth=null,fbDb=null,rtStarted=false,rtUnsubs=[];
+let fbApp=null,fbAuth=null,fbDb=null,fbAppCheck=null,rtStarted=false,rtUnsubs=[];
 let SYNC_STATUS={state:'init',msg:'Iniciando…',extra:'',time:''},LAST_ERR_TOAST='';
 let _pendingName='';
+
+const ROLES={
+  'Propietario':'Control total, gestión de cuentas y respaldos',
+  'Administrador':'Gestión operativa completa (inventario, vehículos, facturas)',
+  'Técnico':'Instalaciones, desinstalaciones y cambios de GPS',
+  'Almacén':'Gestión de entradas, salidas y envíos del almacén',
+  'Consulta':'Solo lectura'
+};
+const RK={'Consulta':1,'Técnico':2,'Almacén':2,'Administrador':3,'Propietario':4};
 
 function setStatus(state,msg,extra){
   SYNC_STATUS={state,msg,extra:extra||'',time:new Date().toLocaleTimeString()};
@@ -260,14 +278,15 @@ function diagModal(){
     <div><span>Estado</span>${pill(SYNC_STATUS.state==='ok'?'Activo':SYNC_STATUS.state==='err'?'Perdido':'Conectando')}</div>
     <div><span>Mensaje</span><b style="font-size:12.5px">${esc(SYNC_STATUS.msg)}</b></div>
     ${SYNC_STATUS.extra?`<div><span>Detalle</span><b style="font-size:12px">${esc(SYNC_STATUS.extra)}</b></div>`:''}
-    <div><span>Usuario</span><b style="font-size:12px">${esc(u?u.email:'No autenticado')}</b></div>
-    <div><span>UID</span><b class="mono" style="font-size:11px">${esc(u?u.uid:'—')}</b></div>
+    <div><span>Usuario</span><b style="font-size:12px">${esc(u?u.email:(S.quick?'Modo Rápido (local)':'No autenticado'))}</b></div>
+    <div><span>UID</span><b class="mono" style="font-size:11px">${esc(u?u.uid:(S.quick?'local':'—'))}</b></div>
     <div><span>Firebase</span><b>${window.firebase?'Cargado':'No cargó'}</b></div>
     <div><span>Firestore</span><b>${fbDb?'Inicializado':'No inicializado'}</b></div>
     <div><span>Escuchadores RT</span><b>${rtStarted?'Activos ('+rtUnsubs.length+')':'Detenidos'}</b></div>
     <div><span>Proyecto</span><b class="mono" style="font-size:11px">${esc(firebaseConfig.projectId)}</b></div>
    </div>${appWarn}
-   <p style="font-size:12px;color:var(--text-2);margin:0 0 10px">Si el estado es 🔴, toca Reconectar. Si dice <b>not-found</b> o <b>failed-precondition</b>, debes crear <b>Cloud Firestore</b> en la consola de Firebase (no solo Realtime Database).</p>
+   ${window._AC_DEBUG_TOKEN?`<div style="background:var(--surface-2);padding:10px;border-radius:10px;font-size:11.5px;margin-bottom:10px">App Check Debug Token:<br><b class="mono" style="user-select:all;font-size:11px">${esc(window._AC_DEBUG_TOKEN)}</b><br><span style="color:var(--text-2)">Si Auth da <b>app-check-token-is-invalid</b>: copia este token en Firebase Console → App Check → Manage debug tokens, o desactiva "Forzar" en App Check → APIs.</span></div>`:''}
+   <p style="font-size:12px;color:var(--text-2);margin:0 0 10px">Si el estado es 🔴, toca Reconectar. Si dice <b>not-found</b> o <b>failed-precondition</b>, debes crear <b>Cloud Firestore</b> en la consola de Firebase.</p>
    <div class="actions">
     <button class="btn primary" onclick="forceReconnect()">🔄 Reconectar</button>
     <button class="btn" onclick="testFirestore()">🧪 Probar lectura</button>
@@ -275,6 +294,7 @@ function diagModal(){
    </div>`);
 }
 async function testFirestore(){
+  if(S.quick)return toast('Estás en Modo Rápido (local). Inicia sesión con Firebase para probar la nube.');
   if(!fbDb)return setStatus('err','Firestore no inicializado'),diagModal();
   try{
     setStatus('warn','Probando Firestore…');
@@ -287,6 +307,7 @@ async function testFirestore(){
   diagModal();
 }
 async function forceReconnect(){
+  if(S.quick)return toast('Estás en Modo Rápido (local)');
   if(!fbDb||!fbAuth||!fbAuth.currentUser)return setStatus('err','Sin sesión de Firebase'),diagModal();
   try{
     setStatus('warn','Reconectando Firestore…');
@@ -308,6 +329,12 @@ function stopRealtime(){
 try{
   if(window.firebase){
     fbApp=firebase.initializeApp(firebaseConfig);
+    if(firebase.appCheck){
+      try{
+        fbAppCheck=fbApp.appCheck();
+        fbAppCheck.activate('ignored', true);
+      }catch(acErr){console.warn('AppCheck:',acErr)}
+    }
     fbAuth=firebase.auth();
     fbDb=firebase.firestore();
     fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
@@ -348,6 +375,21 @@ const WO=()=>S.wh.map(w=>[w.id,w.name]);
 const isNT=f=>Array.isArray(f.opts)&&f.opts.some(o=>o[0]==='__new');
 let LAST_SYNC={cols:{}},syncing=false,needSync=false;
 
+function meU(){
+  if(S.quick)return {id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'};
+  return (S.users||[]).find(u=>u.id===S.me)||null;
+}
+function role(){const u=meU();return u&&u.role?u.role:'Consulta'}
+function can(k){
+  const r=role();
+  if(r==='Propietario')return true;
+  if(k==='owner')return false;
+  if(k==='acc')return RK[r]>=3;
+  if(k==='del')return RK[r]>=3;
+  if(k==='write')return RK[r]>=2&&r!=='Consulta';
+  return true;
+}
+
 function chunkWriter(){
   let b=fbDb.batch(),ops=0,promises=[];
   return{
@@ -357,10 +399,10 @@ function chunkWriter(){
   };
 }
 async function syncToCloud(){
+  if(S.quick)return;
   if(!fbDb||!fbAuth||!fbAuth.currentUser)return;
-  if(!initDone)return;                        // no escribir antes de leer la nube
-  if(S.quick)return;                          // nunca en modo rápido
-  if(role()==='Consulta')return;              // Consulta no escribe
+  if(!initDone)return;
+  if(role()==='Consulta')return;
   if(syncing){needSync=true;return}
   syncing=true;
   try{
@@ -386,6 +428,7 @@ async function syncToCloud(){
   if(needSync){needSync=false;syncToCloud()}
 }
 function startRealtime(){
+  if(S.quick)return;
   if(!fbDb||rtStarted)return;
   if(!fbAuth||!fbAuth.currentUser)return;
   rtStarted=true;
@@ -425,12 +468,12 @@ function startRealtime(){
   });
 }
 async function initCloud(){
+  if(S.quick)return;
   if(!fbDb||!fbAuth||!fbAuth.currentUser)return;
   try{
     setStatus('warn','Conectando con Firestore…');
     const cfg=await fbDb.collection('config').doc('main').get();
     if(!cfg.exists){
-      // Primera vez: una escritura de bootstrap controlada
       const prev=initDone;initDone=true;
       try{await syncToCloud()}finally{initDone=prev}
     }else{
@@ -447,6 +490,7 @@ async function initCloud(){
   startRealtime();
 }
 document.addEventListener('visibilitychange',()=>{
+  if(S.quick)return;
   if(!document.hidden&&fbDb&&fbAuth&&fbAuth.currentUser){
     try{fbDb.enableNetwork().catch(()=>{})}catch(e){}
     syncToCloud();
@@ -454,12 +498,14 @@ document.addEventListener('visibilitychange',()=>{
 });
 window.addEventListener('online',()=>{
   setStatus('ok','Conexión restablecida');
+  if(S.quick)return;
   if(fbDb&&fbAuth&&fbAuth.currentUser){
     try{fbDb.enableNetwork().catch(()=>{})}catch(e){}
     syncToCloud();
   }
 });
-window.addEventListener('offline',()=>setStatus('err','Sin conexión a internet'));const ICO={
+window.addEventListener('offline',()=>setStatus('err','Sin conexión a internet'));
+const ICO={
   panel:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
   box:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>`,
   car:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>`,
@@ -527,8 +573,8 @@ function demo(silent){
  if(!silent){toast('Datos de prueba cargados');commit()}
 }
 function addLog(type,veh,imei,tech,reason,notes,date){
- let by='Sistema';try{const u=(S.users||[]).find(u=>u.id===S.me);by=u?u.name:(S.logged?'Modo Rápido':'Sistema')}catch(e){}
- S.log.push({id:uid(),date:date||today(),type,veh,imei,tech,reason,notes,by});
+ let by='Sistema';try{const u=meU();by=u?u.name:(S.logged?'Modo Rápido':'Sistema')}catch(e){}
+ S.log.push({id:uid(),date:date||today(),type,veh:veh||'',imei:imei||'',tech:tech||'',reason:reason||'',notes:notes||'',by});
 }
 function commit(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}syncToCloud();app()}
 function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
@@ -545,8 +591,11 @@ function form(title,F,ok,lab='Confirmar',msg='',perm){
   if(f.scan&&t!=='select'&&t!=='textarea')el=`<div style="display:flex;gap:8px">${el}<button type="button" class="icon-btn" style="flex:0 0 42px;height:42px" onclick="scanInto('f${i}')">📷</button></div>`;
   return `<label class="field"><span>${f.l}${f.r?' *':''}</span>${el}</label>`}).join('');
  modal(`<div class="sheet-head"><h3>${title}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>${msg?`<p style="font-size:13px;color:var(--text-2);margin:0 0 12px">${msg}</p>`:''}${h}<p id="err" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><div class="actions"><button class="btn ghost" onclick="closeM()">Cancelar</button><button class="btn primary" id="okb">${lab}</button></div>`);
- F.forEach((f,i)=>{if(f.dep!=null||f.search){const u=()=>{const q=f.search?$('#s'+i).value.trim().toLowerCase():'';let o=f.dep!=null?f.opts($('#f'+f.dep).value):[['','— Seleccione —']].concat(f.opts);if(q)o=[o[0]].concat(o.slice(1).filter(x=>x[1].toLowerCase().includes(q)));$('#f'+i).innerHTML=oh(o);if(q&&o.length>1)$('#f'+i).value=o[1][0]};if(f.dep!=null)$('#f'+f.dep).onchange=u;if(f.search)$('#s'+i).oninput=u;u()}
-  if(isNT(f))$('#f'+i).onchange=()=>$('#n'+i).classList.toggle('hidden',$('#f'+i).value!=='__new')});
+ F.forEach((f,i)=>{
+  if(f.val){const el=$('#f'+i);if(el)el.value=f.val}
+  if(f.dep!=null||f.search){const u=()=>{const q=f.search?$('#s'+i).value.trim().toLowerCase():'';let o=f.dep!=null?f.opts($('#f'+f.dep).value):[['','— Seleccione —']].concat(f.opts);if(q)o=[o[0]].concat(o.slice(1).filter(x=>x[1].toLowerCase().includes(q)));$('#f'+i).innerHTML=oh(o);if(q&&o.length>1)$('#f'+i).value=o[1][0];if(f.val)$('#f'+i).value=f.val};if(f.dep!=null)$('#f'+f.dep).onchange=u;if(f.search)$('#s'+i).oninput=u;u()}
+  if(isNT(f))$('#f'+i).onchange=()=>$('#n'+i).classList.toggle('hidden',$('#f'+i).value!=='__new')
+ });
  $('#okb').onclick=async()=>{const v=F.map((f,i)=>$('#f'+i).value.trim()),mi=F.findIndex((f,i)=>f.r&&!v[i]);
   if(mi>=0)return $('#err').textContent='Complete: '+F[mi].l;
   const nw=F.findIndex((f,i)=>isNT(f)&&v[i]==='__new');
@@ -554,7 +603,6 @@ function form(title,F,ok,lab='Confirmar',msg='',perm){
   const e=await ok(v);if(e){if(nw>=0)S.tech.pop();return $('#err').textContent=e}closeM();commit()}
 }
 function app(){
-  // Si hay sesión real de Firebase, cualquier "quick" residual se descarta.
   if(fbAuth&&fbAuth.currentUser){
     S.quick=false;S.logged=true;S.me=fbAuth.currentUser.uid;
     S.users=(S.users||[]).filter(u=>u.id!=='local');
@@ -569,7 +617,18 @@ function app(){
 }
 function authView(){
  const n=!S.users.length;
- $('#root').innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(10,132,255,.16) 0%,var(--bg) 60%)"><div style="width:100%;max-width:360px"><div style="text-align:center;margin-bottom:22px"><div style="font-size:34px;font-weight:900;font-style:italic;letter-spacing:-.03em">GPS <span style="color:var(--brand)">ON</span></div><div style="font-size:10px;letter-spacing:.4em;color:var(--text-2);font-style:italic;font-weight:600">REAL TIME</div></div><div class="card" style="padding:20px"><h2 style="margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.02em">${n?'Crear cuenta':'Iniciar sesión'}</h2><label class="field"><span>Nombre completo</span><input id="a0" class="input" autocomplete="name"></label><label class="field"><span>Correo</span><input id="a1" type="email" class="input" autocomplete="email"></label><label class="field"><span>Contraseña</span><input id="a2" type="password" class="input" autocomplete="current-password"></label><p id="aerr" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><button class="btn primary block" onclick="doLogin()" style="margin-bottom:8px">${n?'Crear cuenta':'Entrar / Registrarse'}</button><button class="btn ghost block" onclick="S.quick=true;S.me=null;S.logged=true;S.users=[{id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'}];commit()" style="margin-bottom:8px">Entrar en modo rápido (local)</button><button class="btn ghost block" onclick="doInstall()">📲 Instalar como app</button></div><p style="font-size:11px;color:var(--text-3);text-align:center;margin-top:12px">Sincronización en tiempo real con Firebase · Proyecto gps-on-real-time-2090f</p></div></div>`;
+ $('#root').innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(10,132,255,.16) 0%,var(--bg) 60%)"><div style="width:100%;max-width:360px"><div style="text-align:center;margin-bottom:22px"><div style="font-size:34px;font-weight:900;font-style:italic;letter-spacing:-.03em">GPS <span style="color:var(--brand)">ON</span></div><div style="font-size:10px;letter-spacing:.4em;color:var(--text-2);font-style:italic;font-weight:600">REAL TIME</div></div><div class="card" style="padding:20px"><h2 style="margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.02em">${n?'Crear cuenta':'Iniciar sesión'}</h2><label class="field"><span>Nombre completo</span><input id="a0" class="input" autocomplete="name"></label><label class="field"><span>Correo</span><input id="a1" type="email" class="input" autocomplete="email"></label><label class="field"><span>Contraseña</span><input id="a2" type="password" class="input" autocomplete="current-password"></label><p id="aerr" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><button class="btn primary block" onclick="doLogin()" style="margin-bottom:8px">${n?'Crear cuenta':'Entrar / Registrarse'}</button><button class="btn ghost block" onclick="enterQuickMode()" style="margin-bottom:8px">Entrar en modo rápido (local)</button><button class="btn ghost block" onclick="doInstall()">📲 Instalar como app</button></div><p style="font-size:11px;color:var(--text-3);text-align:center;margin-top:12px">Sincronización en tiempo real con Firebase · Proyecto gps-on-real-time-2090f</p></div></div>`;
+}
+function enterQuickMode(){
+  stopRealtime();
+  initDone=false;
+  S.quick=true;
+  S.me='local';
+  S.logged=true;
+  S.users=[{id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'}];
+  built=false;
+  try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+  app();
 }
 async function doLogin(){
   const name=document.getElementById('a0')?.value.trim()||'',
@@ -581,19 +640,33 @@ async function doLogin(){
   if(!fbAuth)return er('Firebase no cargó. Revise su conexión a internet.');
   _pendingName=name;
   try{
-    try{await fbAuth.signInWithEmailAndPassword(email,pass)}
-    catch(e){
-      if(e.code==='auth/user-not-found'||e.code==='auth/invalid-credential'){
+    try{
+      await fbAuth.signInWithEmailAndPassword(email,pass);
+    }catch(e){
+      if(e.code==='auth/user-not-found'){
         await fbAuth.createUserWithEmailAndPassword(email,pass);
+      }else if(e.code==='auth/invalid-credential'){
+        try{
+          await fbAuth.createUserWithEmailAndPassword(email,pass);
+        }catch(e2){
+          if(e2.code==='auth/email-already-in-use')return er('Correo o contraseña incorrectos');
+          throw e2;
+        }
       }else if(e.code==='auth/wrong-password'){
         return er('Contraseña incorrecta');
       }else throw e;
     }
-  }catch(e){er(e.message||'Error de acceso')}
+  }catch(e){
+    if(e.code==='auth/firebase-app-check-token-is-invalid'){
+      return er('App Check bloqueó el acceso. Desactiva "Forzar" en Firebase Console → App Check → APIs o registra el Debug Token en Estado de conexión.');
+    }
+    er(e.message||'Error de acceso');
+  }
 }
 async function out(){
- S.quick=false;S.logged=false;S.me=null;initDone=false;
  stopRealtime();
+ S.quick=false;S.logged=false;S.me=null;initDone=false;built=false;
+ S.users=(S.users||[]).filter(u=>u.id!=='local');
  try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
  if(fbAuth)await fbAuth.signOut();
  tab='Panel';app();
@@ -601,11 +674,8 @@ async function out(){
 if(fbAuth){
   fbAuth.onAuthStateChanged(async user=>{
     if(user){
-      // 1) Limpiar contaminación de Modo Rápido
       S.quick=false;S.logged=true;S.me=user.uid;
       S.users=(S.users||[]).filter(u=>u.id!=='local');
-
-      // 2) Cargar/crear perfil INMEDIATAMENTE
       try{
         const ref=fbDb.collection('users').doc(user.uid);
         const snap=await ref.get();
@@ -630,8 +700,6 @@ if(fbAuth){
         console.warn('profile',e);
         setStatus('err','Error perfil: '+(e.code||e.message),e.message||'');
       }
-
-      // 3) Cargar config + activar tiempo real
       stopRealtime();
       await initCloud();
       if(!built){shell();built=true}
@@ -645,7 +713,11 @@ if(fbAuth){
   setStatus('err','Firebase no cargó (sin internet o CDN bloqueado)');
   app();
 }
-function shell(){$('#root').innerHTML=`<he ader class="topbar"><div class="brand">GPS <span>ON</span></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" oninput="renderMain()" placeholder="Buscar…"></div><button class="icon-btn" onclick="scanInto('q')" title="Escanear">📷</button><button class="icon-btn" onclick="toggleTheme()" title="Tema" id="btnTheme">${themeIcon()}</button></header><div id="syncbar" class="syncbar warn"><span>🟡 Conectando…</span></div><main id="main"></main><nav class="tabbar" id="tabbar"></nav>`;setStatus(SYNC_STATUS.state,SYNC_STATUS.msg,SYNC_STATUS.extra)}function go(t){tab=t;const q=$('#q');if(q)q.value='';renderMain()}
+function shell(){
+  $('#root').innerHTML=`<header class="topbar"><div class="brand">GPS <span>ON</span></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" oninput="renderMain()" placeholder="Buscar…"></div><button class="icon-btn" onclick="scanInto('q')" title="Escanear">📷</button><button class="icon-btn" onclick="toggleTheme()" title="Tema" id="btnTheme">${themeIcon()}</button></header><div id="syncbar" class="syncbar warn"><span>🟡 Conectando…</span></div><main id="main"></main><nav class="tabbar" id="tabbar"></nav>`;
+  setStatus(SYNC_STATUS.state,SYNC_STATUS.msg,SYNC_STATUS.extra);
+}
+function go(t){tab=t;const q=$('#q');if(q)q.value='';renderMain()}
 const tabGroup=t=>['Técnicos','Historial','Cuentas'].includes(t)?'Más':t;
 function renderMain(){
  const q=($('#q')?.value||'').trim().toLowerCase();
@@ -655,7 +727,7 @@ function renderMain(){
  const views={Panel:dash,'Almacén':whV,'Vehículos':vehV,'Empresas':compV,'Más':moreV,'Técnicos':techV,Historial:histV,Cuentas:accV};
  const m=$('#main');if(m)m.innerHTML='<div class="page">'+(q?searchV(q):(views[tab]||dash)())+'</div>';
 }
-const pill=s=>{const c=s.startsWith('Disp')||s==='Activa en GPS'||s==='Activo'?'g':s==='Instalado'||s.startsWith('Activo /')?'b':s.startsWith('Enviado')?'y':s==='Desinstalado'||s==='Inactivo'||s==='Perdido'?'m':'r';return `<span class="pill ${c}">${esc(s)}</span>`};
+const pill=s=>{const c=s.startsWith('Disp')||s==='Activa en GPS'||s==='Activo'||s==='Emitida'?'g':s==='Instalado'||s.startsWith('Activo /')?'b':s.startsWith('Enviado')||s==='En tránsito'?'y':s==='Desinstalado'||s==='Inactivo'||s==='Perdido'?'m':'r';return `<span class="pill ${c}">${esc(s)}</span>`};
 const rowLog=l=>`<div class="row" style="cursor:default;align-items:flex-start"><div class="row-ic" style="font-size:14px">${l.type.startsWith('Instal')?'🔧':l.type.startsWith('Desinst')?'📤':l.type.startsWith('Cambio')?'🔄':l.type.startsWith('Enví')?'📦':l.type.startsWith('Fact')?'🧾':l.type.startsWith('Alta')?'✨':l.type.startsWith('Elimin')?'🗑':'•'}</div><div class="row-main"><div class="row-t" style="font-size:14px">${esc(l.type)}</div><div class="row-s" style="white-space:normal">${esc(l.date)}${l.veh?' · '+esc(l.veh):''}${l.imei?' · '+esc(l.imei):''}${l.tech?' · '+esc(l.tech):''}${l.notes?' · '+esc(l.notes):''}${l.by?' · por '+esc(l.by):''}</div></div></div>`;
 const rowLink=(t,s,ic,act)=>`<div class="row" onclick="${act}"><div class="row-ic">${ic}</div><div class="row-main"><div class="row-t">${t}</div>${s?`<div class="row-s">${s}</div>`:''}</div><div class="row-r chev">›</div></div>`;
 const secTitle=t=>`<div class="section-title">${t}</div>`;
@@ -742,15 +814,17 @@ function searchV(q){
  html+=sec('Empresas',cs.map(rowCompany))+sec('Vehículos',vs.map(rowVeh))+sec('GPS',gs.map(rowGps))+sec('SIMs',ss.map(rowSim))+sec('Movimientos',ls.map(rowLog));
  if(!cs.length&&!vs.length&&!gs.length&&!ss.length&&!ls.length)html+='<div class="empty">Sin resultados</div>';
  return html;
-                                                                                                                                                                                                                                                                                                                 }/* ---------- Hojas / detalle ---------- */
+}
+
+/* ---------- Hojas / detalle ---------- */
 function gpsSheet(id){
  const g=G(id);if(!g)return;
  const mv=g.status!=='Instalado'&&g.status!=='Enviado a Santo Domingo';
- modal(`<div class="sheet-head"><h3 class="mono" style="font-size:17px">${esc(g.imei)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Modelo</span><b>${esc(g.model)}</b></div><div><span>Almacén</span><b>${esc(wn(g.wh))}</b></div><div><span>Estado</span>${pill(g.status)}</div><div><span>SIM</span><b>${g.sim&&SM(g.sim)?esc(SM(g.sim).num):'—'}</b></div></div><div class="actions">${mv?(g.sim?`<button class="btn" onclick="unSim('${g.id}')">Quitar SIM</button>`:`<button class="btn primary" onclick="asSim('${g.id}')">Asignar SIM</button>`):''}${isAv(g)||g.status==='Desinstalado'?`<button class="btn" onclick="trf('${g.id}')">Transferir</button>`:''}${mv?`<button class="btn" onclick="stF('${g.id}')">Cambiar estado</button>`:''}<button class="btn" onclick="hist('g','${g.id}')">Historial</button>${mv?`<button class="btn danger full" onclick="delGps('${g.id}')">Eliminar GPS</button>`:''}</div>`);
+ modal(`<div class="sheet-head"><h3 class="mono" style="font-size:17px">${esc(g.imei)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Modelo</span><b>${esc(g.model)}</b></div><div><span>Almacén</span><b>${esc(wn(g.wh))}</b></div><div><span>Estado</span>${pill(g.status)}</div><div><span>SIM</span><b>${g.sim&&SM(g.sim)?esc(SM(g.sim).num):'—'}</b></div></div><div class="actions">${mv?(g.sim?`<button class="btn" onclick="closeM();unSim('${g.id}')">Quitar SIM</button>`:`<button class="btn primary" onclick="closeM();asSim('${g.id}')">Asignar SIM</button>`):''}${isAv(g)||g.status==='Desinstalado'?`<button class="btn" onclick="closeM();trf('${g.id}')">Transferir</button>`:''}${mv?`<button class="btn" onclick="closeM();stF('${g.id}')">Cambiar estado</button>`:''}<button class="btn" onclick="closeM();hist('g','${g.id}')">Historial</button>${mv?`<button class="btn danger full" onclick="closeM();delGps('${g.id}')">Eliminar GPS</button>`:''}</div>`);
 }
 function simSheet(id){
  const s=SM(id);if(!s)return;const g=S.gps.find(x=>x.sim===s.id);
- modal(`<div class="sheet-head"><h3>${esc(s.num)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Operadora</span><b>${esc(s.op)}</b></div><div><span>ICCID</span><b class="mono" style="font-size:12px">${esc(s.iccid)}</b></div>${s.plan?`<div><span>Plan</span><b>${esc(s.plan)}</b></div>`:''}<div><span>Estado</span>${pill(s.status)}</div><div><span>GPS</span><b class="mono">${g?esc(g.imei):'—'}</b></div></div><div class="actions">${s.status==='Activa en GPS'?`<button class="btn ghost full" onclick="closeM()">Cerrar</button>`:`<button class="btn danger full" onclick="delSim('${s.id}')">Eliminar SIM</button>`}</div>`);
+ modal(`<div class="sheet-head"><h3>${esc(s.num)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Operadora</span><b>${esc(s.op)}</b></div><div><span>ICCID</span><b class="mono" style="font-size:12px">${esc(s.iccid)}</b></div>${s.plan?`<div><span>Plan</span><b>${esc(s.plan)}</b></div>`:''}<div><span>Estado</span>${pill(s.status)}</div><div><span>GPS</span><b class="mono">${g?esc(g.imei):'—'}</b></div></div><div class="actions">${s.status==='Activa en GPS'?`<button class="btn ghost full" onclick="closeM()">Cerrar</button>`:`<button class="btn danger full" onclick="closeM();delSim('${s.id}')">Eliminar SIM</button>`}</div>`);
 }
 function vehSheet(id){
  const v=V(id);if(!v)return;const g=v.gps&&G(v.gps),c=v.companyId&&S.companies.find(x=>x.id===v.companyId),s=g&&g.sim&&SM(g.sim);
@@ -820,7 +894,7 @@ function invExcelCompany(companyId){
  saveFile('inventario-'+c.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
 }
 
-/* ---------- Inventario por almacén (faltaba) ---------- */
+/* ---------- Inventario por almacén ---------- */
 function invMenu(whId){
   const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
   modal(`<div class="sheet-head"><h3>Inventario · ${esc(w.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
@@ -847,7 +921,7 @@ function invExcel(whId){
   saveFile('inventario-'+w.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
 }
 
-/* ---------- Facturación (faltaba) ---------- */
+/* ---------- Facturación ---------- */
 function invoiceModal(companyId){
   const c=S.companies.find(x=>x.id===companyId);
   if(!c)return toast('Empresa no encontrada');
@@ -930,108 +1004,274 @@ function invoicePrint(invId){
 function invoiceDelete(invId){
   if(!can('del'))return toast('Sin permiso');
   const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
-  form('Eliminar factura',[ ],()=>{
+  form('Eliminar factura',[],()=>{
     S.invoices=S.invoices.filter(i=>i.id!==invId);
     addLog('Eliminación factura',inv.number,'','','','');
   },'Eliminar','Se eliminará la factura #'+esc(inv.number)+'.');
 }
 
 /* ---------- Operaciones de dispositivos ---------- */
-function asSim(id){const a=S.sims.filter(s=>s.status==='Disponible');if(!a.length)return toast('No hay SIMs disponibles');form('Asignar SIM',[{l:'SIM disponible',t:'select',r:1,search:1,opts:a.map(s=>[s.id,s.num+' · '+s.op+' · '+s.iccid])}],v=>{const g=G(id),s=SM(v[0]);g.sim=s.id;s.status='Activa en GPS';addLog('Asignación SIM','',g.imei,'','',s.num)})}
-function unSim(id){form('Quitar SIM',[{l:'La SIM pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}],v=>{const g=G(id),s=SM(g.sim);s.status=v[0];addLog('Retiro SIM','',g.imei,'','',s.num+' → '+v[0]);g.sim=null})}
-function trf(id){const g=G(id);form('Transferir almacén',[{l:'Almacén destino',t:'select',r:1,opts:S.wh.filter(w=>w.id!==g.wh).map(w=>[w.id,w.name])},{l:'Responsable',r:1},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const f=wn(g.wh);g.wh=v[0];addLog('Transferencia','',g.imei,v[1],'',f+' → '+wn(v[0]),v[2])})}
-function stF(id){const g=G(id);form('Cambiar estado',[{l:'Estado',t:'select',opts:['Disponible (Nuevo)','Disponible (Reacondicionado)','Desinstalado','En Revisión / Dañado','Perdido'].map(x=>[x,x])}],v=>{addLog('Cambio de estado','',g.imei,'','',g.status+' → '+v[0]);g.status=v[0]})}
-function sendSD(){const ids=[...sel].filter(i=>G(i)&&isAv(G(i)));if(!ids.length)return toast('Selecciona al menos un GPS disponible');form('Enviar a Santo Domingo ('+ids.length+')',[{l:'Fecha',t:'date',val:today(),r:1},{l:'Mensajero / Empresa',t:'select',r:1,opts:['Caribe Tours','Metro','Mensajero interno','Otro'].map(x=>[x,x])},{l:'Guía / Nota',r:1}],v=>{ids.forEach(i=>{const g=G(i);S.ship.push({id:uid(),gps:i,date:v[0],carrier:v[1],note:v[2],status:'En tránsito',prev:g.status,from:g.wh});g.status='Enviado a Santo Domingo';addLog('Envío a Santo Domingo','',g.imei,v[1],'',v[2],v[0])});sel.clear()},'Enviar')}
-function recv(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Confirmar recepción',[{l:'Almacén destino',t:'select',r:1,opts:WO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=v[0];g.status=s.prev;s.status='Recibido';addLog('Recepción Santo Domingo','',g.imei,s.carrier,'','Destino: '+wn(v[0]),v[1])})}
-function ret(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Devolver a DFC Santiago',[{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=s.from;g.status=s.prev;s.status='Devuelto';addLog('Devolución a DFC Santiago','',g.imei,s.carrier,'','',v[0])})}
-const gOpts=w=>[['','— Seleccione —']].concat(S.gps.filter(g=>g.wh===w&&isAv(g)).map(g=>[g.id,`${g.imei} · ${g.model} · ${g.sim&&SM(g.sim)?SM(g.sim).num:'sin SIM'}`]));
-const ESTS=[['Desinstalado','Desinstalado'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado']];
-const needT=()=>{if(!TO().length){toast('Registra un técnico activo primero');return true}};
-function inst(id){if(needT())return;const v0=V(id);form('Instalar GPS · '+v0.code,[{l:'Almacén',t:'select',r:1,opts:WO()},{l:'GPS disponible',t:'select',r:1,dep:0,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v[1]);g.status='Instalado';v0.gps=g.id;v0.status='Activo / Instalado';addLog('Instalación',v0.code,g.imei,TN(v[2]),'',v[4],v[3])})}
-function swap(id){if(needT())return;const v0=V(id);form('Cambiar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falla técnica','Daño eléctrico','Garantía','Actualización','Equipo mojado','Otro'].map(x=>[x,x])},{l:'Almacén destino del GPS viejo',t:'select',r:1,opts:WO()},{l:'Estado del GPS viejo',t:'select',opts:ESTS},{l:'¿Qué pasa con la SIM?',t:'select',opts:[['pasar','Pasar la misma SIM al GPS nuevo'],['dejar','Dejar la SIM en el viejo']]},{l:'Almacén del GPS nuevo',t:'select',r:1,opts:WO()},{l:'Nuevo GPS',t:'select',r:1,dep:4,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const o=G(v0.gps),n=G(v[5]);o.wh=v[1];o.status=v[2];if(v[3]==='pasar'&&o.sim){n.sim=o.sim;o.sim=null}n.status='Instalado';v0.gps=n.id;addLog('Cambio de GPS',v0.code,o.imei+' → '+n.imei,TN(v[6]),v[0],'Equipo retirado a '+wn(v[1])+' ('+v[2]+')',v[7])})}
-function unin(id){if(needT())return;const v0=V(id);form('Desinstalar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falta de pago','Venta del vehículo','Fin de contrato','Cambio de proveedor','Vehículo en taller','Otro'].map(x=>[x,x])},{l:'Almacén al que regresa',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v0.gps),s=g.sim&&SM(g.sim);g.wh=v[1];g.status=v[2];if(s&&v[3]==='disp'){s.status='Disponible';g.sim=null}if(s&&v[3]==='susp')s.status='Suspendida';v0.gps=null;v0.status='Desinstalado';addLog('Desinstalación',v0.code,g.imei,TN(v[4]),v[0],v[6],v[5])})}
-function delGps(id){const g=G(id);if(g.status==='Instalado'||g.status==='Enviado a Santo Domingo')return toast('No se puede eliminar: está instalado o en tránsito');const s=g.sim&&SM(g.sim);form('Eliminar GPS',s?[{l:'La SIM '+esc(s.num)+' pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}]:[],v=>{if(s)s.status=v[0];S.gps=S.gps.filter(x=>x.id!==id);S.ship=S.ship.filter(x=>x.gps!==id);addLog('Eliminación GPS','',g.imei,'','',g.model+' · '+wn(g.wh))},'Eliminar','Se eliminará el dispositivo del inventario. El historial se conserva.')}
-function delSim(id){const s=SM(id);if(s.status==='Activa en GPS')return toast('Quita la SIM del GPS antes de eliminarla');form('Eliminar SIM',[],()=>{S.gps.forEach(g=>{if(g.sim===id)g.sim=null});S.sims=S.sims.filter(x=>x.id!==id);addLog('Eliminación SIM','','','','',s.num+' · ICCID '+s.iccid)},'Eliminar','Se eliminará la SIM. El historial se conserva.')}
-function delVeh(id){const v=V(id),g=v.gps&&G(v.gps),F=g?[{l:'Almacén del GPS',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]}]:[];form('Eliminar vehículo · '+esc(v.code),F,vv=>{if(g){g.wh=vv[0];g.status=vv[1];const s=g.sim&&SM(g.sim);if(s&&vv[2]==='disp'){s.status='Disponible';g.sim=null}if(s&&vv[2]==='susp')s.status='Suspendida';addLog('Desinstalación',v.code,g.imei,'','Vehículo eliminado','GPS a '+wn(vv[0])+' ('+vv[1]+')')}S.veh=S.veh.filter(x=>x.id!==id);addLog('Eliminación vehículo',v.code,'','','',v.placa+' · '+v.cliente)},'Eliminar','Se eliminará el vehículo '+esc(v.code)+' ('+esc(v.placa)+').'+(g?' El GPS volverá al inventario.':''))}
+function asSim(id){
+  const a=S.sims.filter(s=>s.status==='Disponible');
+  if(!a.length)return toast('No hay SIMs disponibles');
+  form('Asignar SIM',[{l:'SIM disponible',t:'select',r:1,search:1,opts:a.map(s=>[s.id,s.num+' · '+s.op+' · '+s.iccid])}],v=>{
+    const g=G(id),s=SM(v[0]);if(!g||!s)return 'Datos inválidos';
+    g.sim=s.id;s.status='Activa en GPS';
+    addLog('Asignación SIM','',g.imei,'','',s.num);
+  },'Asignar');
+}
+function unSim(id){
+  const g=G(id);if(!g||!g.sim)return;
+  form('Quitar SIM',[{l:'La SIM pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}],v=>{
+    const s=SM(g.sim);if(!s)return 'SIM no encontrada';
+    s.status=v[0];
+    addLog('Retiro SIM','',g.imei,'','',s.num+' → '+v[0]);
+    g.sim=null;
+  },'Quitar');
+}
+function trf(id){
+  const g=G(id);if(!g)return;
+  form('Transferir almacén',[
+    {l:'Almacén destino',t:'select',r:1,opts:S.wh.filter(w=>w.id!==g.wh).map(w=>[w.id,w.name])},
+    {l:'Responsable',r:1},
+    {l:'Fecha',t:'date',val:today(),r:1}
+  ],v=>{
+    const f=wn(g.wh);g.wh=v[0];
+    addLog('Transferencia','',g.imei,v[1],'',f+' → '+wn(v[0]),v[2]);
+  },'Transferir');
+}
+function stF(id){
+  const g=G(id);if(!g)return;
+  form('Cambiar estado',[
+    {l:'Estado',t:'select',opts:['Disponible (Nuevo)','Disponible (Reacondicionado)','Desinstalado','En Revisión / Dañado','Perdido'].map(x=>[x,x])},
+    {l:'Motivo / Notas',t:'textarea'}
+  ],v=>{
+    const prev=g.status;g.status=v[0];
+    if((v[0]==='Perdido'||v[0]==='En Revisión / Dañado')&&g.sim){const s=SM(g.sim);if(s)s.status='Suspendida'}
+    addLog('Cambio de estado','',g.imei,'','',prev+' → '+v[0]+(v[1]?' · '+v[1]:''));
+  },'Guardar');
+}
+function delGps(id){
+  const g=G(id);if(!g)return;
+  form('Eliminar GPS',[],()=>{
+    if(g.sim){const s=SM(g.sim);if(s)s.status='Disponible'}
+    S.gps=S.gps.filter(x=>x.id!==id);
+    S.veh.forEach(v=>{if(v.gps===id){v.gps=null;v.status='Desinstalado'}});
+    addLog('Eliminación GPS','',g.imei,'','','');
+  },'Eliminar','Se eliminará el GPS '+esc(g.imei)+'.');
+}
+function delSim(id){
+  const s=SM(id);if(!s)return;
+  form('Eliminar SIM',[],()=>{
+    S.gps.forEach(g=>{if(g.sim===id)g.sim=null});
+    S.sims=S.sims.filter(x=>x.id!==id);
+    addLog('Eliminación SIM','','','','',s.num);
+  },'Eliminar','Se eliminará la SIM '+esc(s.num)+'.');
+}
+function inst(id){
+  const v=V(id);if(!v)return;
+  const av=S.gps.filter(isAv);
+  if(!av.length)return toast('No hay GPS disponibles en almacén');
+  form('Instalar GPS',[
+    {l:'GPS disponible',t:'select',r:1,search:1,opts:av.map(g=>[g.id,g.imei+' · '+g.model+' ('+wn(g.wh)+')'])},
+    {l:'Técnico',t:'select',r:1,opts:TO()},
+    {l:'Ubicación / Relay',val:v.loc||''},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Observaciones',t:'textarea'}
+  ],vals=>{
+    const g=G(vals[0]),t=S.tech.find(x=>x.id===vals[1]);
+    if(!g)return 'GPS no encontrado';
+    g.status='Instalado';
+    v.gps=g.id;v.status='Activo / Instalado';
+    if(vals[2])v.loc=vals[2];
+    addLog('Instalación',v.code,g.imei,t?t.name:'','',vals[4]||'',vals[3]);
+  },'Instalar');
+}
+function unin(id){
+  const v=V(id);if(!v||!v.gps)return;
+  const g=G(v.gps);if(!g)return;
+  form('Desinstalar GPS',[
+    {l:'Almacén destino',t:'select',r:1,opts:WO()},
+    {l:'Estado al ingresar',t:'select',r:1,opts:[['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['Desinstalado','Desinstalado'],['En Revisión / Dañado','En Revisión / Dañado']]},
+    {l:'Técnico',t:'select',opts:[['','— Sin técnico —']].concat(TO())},
+    {l:'Motivo',r:1},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Observaciones',t:'textarea'}
+  ],vals=>{
+    const t=S.tech.find(x=>x.id===vals[2]);
+    g.wh=vals[0];g.status=vals[1];
+    v.gps=null;v.status='Desinstalado';
+    addLog('Desinstalación',v.code,g.imei,t?t.name:'',vals[3],vals[5]||'',vals[4]);
+  },'Desinstalar');
+}
+function swap(id){
+  const v=V(id);if(!v||!v.gps)return;
+  const oldG=G(v.gps);if(!oldG)return;
+  const av=S.gps.filter(isAv);
+  if(!av.length)return toast('No hay GPS disponibles para el cambio');
+  form('Cambiar GPS',[
+    {l:'Nuevo GPS (disponible)',t:'select',r:1,search:1,opts:av.map(g=>[g.id,g.imei+' · '+g.model+' ('+wn(g.wh)+')'])},
+    {l:'Almacén destino del GPS retirado',t:'select',r:1,opts:WO()},
+    {l:'Estado del GPS retirado',t:'select',r:1,opts:[['Desinstalado','Desinstalado'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado']]},
+    {l:'Técnico',t:'select',opts:[['','— Sin técnico —']].concat(TO())},
+    {l:'Motivo',r:1},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Observaciones',t:'textarea'}
+  ],vals=>{
+    const ng=G(vals[0]),t=S.tech.find(x=>x.id===vals[3]);
+    if(!ng)return 'GPS nuevo no encontrado';
+    oldG.wh=vals[1];oldG.status=vals[2];
+    ng.status='Instalado';
+    v.gps=ng.id;v.status='Activo / Instalado';
+    addLog('Cambio de GPS',v.code,ng.imei,t?t.name:'',vals[4],'Retirado: '+oldG.imei+(vals[6]?' · '+vals[6]:''),vals[5]);
+  },'Cambiar');
+}
+function delVeh(id){
+  const v=V(id);if(!v)return;
+  form('Eliminar vehículo',[],()=>{
+    if(v.gps){const g=G(v.gps);if(g){g.status='Desinstalado';g.wh='w1'}}
+    S.veh=S.veh.filter(x=>x.id!==id);
+    addLog('Eliminación vehículo',v.code,'','','','');
+  },'Eliminar','Se eliminará el vehículo '+esc(v.code)+' ('+esc(v.placa)+').');
+}
+function sendSD(){
+  const w=S.wh.find(x=>x.id===cw)||{id:'w2',name:'DFC Santiago'};
+  const ids=[...sel].filter(id=>{const g=G(id);return g&&g.wh===w.id&&isAv(g)});
+  if(!ids.length)return toast('Marca al menos un GPS disponible');
+  form('Enviar a Santo Domingo',[
+    {l:'Mensajero / Transportista',r:1,val:'Caribe Tours / Metro'},
+    {l:'Guía / Nota',r:1},
+    {l:'Fecha',t:'date',val:today(),r:1}
+  ],vals=>{
+    ids.forEach(gid=>{
+      const g=G(gid);if(!g)return;
+      g.status='Enviado a Santo Domingo';
+      S.ship.push({id:uid(),gps:g.id,from:w.id,date:vals[2],carrier:vals[0],note:vals[1],status:'En tránsito'});
+      addLog('Envío a Santo Domingo','',g.imei,'','',vals[0]+' · '+vals[1],vals[2]);
+    });
+    sel.clear();
+  },'Enviar ('+ids.length+')');
+}
+function recv(id){
+  const s=S.ship.find(x=>x.id===id);if(!s)return;
+  const g=G(s.gps);
+  form('Confirmar recepción',[
+    {l:'Almacén destino',t:'select',r:1,opts:WO(),val:'w1'},
+    {l:'Estado al recibir',t:'select',r:1,opts:[['Disponible (Nuevo)','Disponible (Nuevo)'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado']]}
+  ],vals=>{
+    s.status='Recibido';
+    if(g){g.wh=vals[0];g.status=vals[1];addLog('Recepción envío','',g.imei,'','','Recibido desde '+wn(s.from),today())}
+  },'Confirmar');
+}
+function ret(id){
+  const s=S.ship.find(x=>x.id===id);if(!s)return;
+  const g=G(s.gps);
+  form('Devolver al origen',[{l:'Motivo',r:1}],vals=>{
+    s.status='Devuelto';
+    if(g){g.wh=s.from;g.status='Disponible (Reacondicionado)';addLog('Devolución envío','',g.imei,'',vals[0],'Devuelto a '+wn(s.from),today())}
+  },'Devolver');
+}
 
-/* ---------- Roles ---------- */
-const ROLES={Propietario:'Todo, incluidas las cuentas',Administrador:'Opera y puede eliminar',Operador:'Registra y opera; no elimina',Consulta:'Solo lectura'};
-const meU=()=>S.users.find(u=>u.id===S.me);
-const role=()=>meU()?meU().role:(S.users.length?'Consulta':'Propietario');
-const can=k=>{const r=role();return k==='owner'?r==='Propietario':k==='acc'||k==='del'?r==='Propietario'||r==='Administrador':r!=='Consulta'};
-const RK={Propietario:3,Administrador:2,Operador:1,Consulta:0};
-const RO=()=>S.users.length?Object.keys(RK).filter(r=>RK[r]<RK[role()]).map(x=>[x,x+' · '+ROLES[x]]):[['Propietario','Propietario · '+ROLES.Propietario]];
-function newAcc(){form('Nueva cuenta',[{l:'Nombre completo',r:1},{l:'Correo',t:'email',r:1},{l:'Contraseña (mín. 6)',t:'password',r:1},{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{
- if(!RO().some(o=>o[0]===v[3]))return 'Rol no permitido';
- const em=v[1].toLowerCase();if(S.users.some(u=>u.email===em))return 'Ya existe esa cuenta';
- if(v[2].length<6)return 'Contraseña muy corta';
- if(!fbApp)return 'Firebase no disponible';
- try{const sec=firebase.initializeApp(firebaseConfig,'sec_'+Date.now()),cred=await sec.auth().createUserWithEmailAndPassword(em,v[2]);await fbDb.collection('users').doc(cred.user.uid).set({name:v[0],email:em,role:v[3],scopeWh:'all'});await sec.delete()}
- catch(e){return e.message||'No se pudo crear la cuenta'}
-},'Crear cuenta','','acc')}
-function accRole(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');form('Cambiar rol',[{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{if(!RO().some(o=>o[0]===v[0]))return 'Rol no permitido';if(fbDb)await fbDb.collection('users').doc(id).update({role:v[0]});u.role=v[0]},'Guardar','','acc')}
-function accWh(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');const opts=[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]));form('Almacén asignado a '+esc(u.name),[{l:'Almacén visible',t:'select',r:1,opts}],async v=>{if(fbDb)await fbDb.collection('users').doc(id).update({scopeWh:v[0]});u.scopeWh=v[0]},'Guardar','El usuario solo verá los datos de ese almacén.','acc')}
-function accPw(id){const u=S.users.find(x=>x.id===id);if(!u||u.id!==S.me)return toast('Solo puedes cambiar tu propia contraseña desde tu sesión');form('Nueva contraseña',[{l:'Contraseña (mín. 6)',t:'password',r:1}],async v=>{if(v[0].length<6)return 'Contraseña muy corta';try{await fbAuth.currentUser.updatePassword(v[0]);toast('Contraseña actualizada')}catch(e){return e.message}},'Guardar','','acc')}
-function accDel(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return;form('Eliminar cuenta',[],async()=>{if(fbDb)await fbDb.collection('users').doc(id).delete();S.users=S.users.filter(x=>x.id!==id)},'Eliminar','La cuenta dejará de tener acceso a la app.','acc')}
+/* ---------- Cuentas ---------- */
+function newAcc(){
+  if(!can('acc'))return toast('Sin permiso');
+  form('Nueva cuenta',[
+    {l:'Nombre completo',r:1},
+    {l:'Correo',t:'email',r:1},
+    {l:'Contraseña',t:'password',r:1},
+    {l:'Rol',t:'select',r:1,opts:Object.keys(ROLES).filter(r=>RK[r]<=RK[role()]).map(r=>[r,r])},
+    {l:'Alcance de almacén',t:'select',opts:[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]))}
+  ],async v=>{
+    if(v[2].length<6)return 'La contraseña debe tener al menos 6 caracteres';
+    if(!window.firebase)return 'Firebase no disponible';
+    try{
+      const sec=firebase.apps.find(a=>a.name==='Sec')||firebase.initializeApp(firebaseConfig,'Sec');
+      const secAuth=sec.auth();
+      const cred=await secAuth.createUserWithEmailAndPassword(v[1].toLowerCase(),v[2]);
+      await cred.user.updateProfile({displayName:v[0]});
+      const uidNew=cred.user.uid;
+      await fbDb.collection('users').doc(uidNew).set({name:v[0],email:v[1].toLowerCase(),role:v[3],scopeWh:v[4]});
+      await secAuth.signOut();
+      S.users.push({id:uidNew,name:v[0],email:v[1].toLowerCase(),role:v[3],scopeWh:v[4]});
+      addLog('Alta usuario','','','','',v[0]+' ('+v[3]+')');
+    }catch(e){
+      return e.message||'Error al crear cuenta';
+    }
+  },'Crear cuenta');
+}
+function accRole(id){
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  form('Cambiar rol · '+u.name,[{l:'Rol',t:'select',r:1,opts:Object.keys(ROLES).filter(r=>RK[r]<=RK[role()]).map(r=>[r,r])}],async v=>{
+    if(fbDb)await fbDb.collection('users').doc(id).update({role:v[0]});
+    u.role=v[0];
+    addLog('Cambio rol','','','','',u.name+' → '+v[0]);
+  },'Guardar');
+}
+function accWh(id){
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  form('Almacén asignado · '+u.name,[{l:'Almacén',t:'select',r:1,opts:[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]))}],async v=>{
+    if(fbDb)await fbDb.collection('users').doc(id).update({scopeWh:v[0]});
+    u.scopeWh=v[0];
+  },'Guardar');
+}
+function accPw(id){
+  if(!fbAuth||!fbAuth.currentUser)return toast('No hay sesión de Firebase');
+  form('Cambiar mi contraseña',[{l:'Nueva contraseña',t:'password',r:1}],async v=>{
+    if(v[0].length<6)return 'Mínimo 6 caracteres';
+    await fbAuth.currentUser.updatePassword(v[0]);
+  },'Cambiar');
+}
+function accDel(id){
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  if(id===S.me)return toast('No puede eliminar su propia cuenta');
+  form('Eliminar cuenta',[],async()=>{
+    if(fbDb)await fbDb.collection('users').doc(id).delete();
+    S.users=S.users.filter(x=>x.id!==id);
+    addLog('Eliminación usuario','','','','',u.name);
+  },'Eliminar','Se eliminará el acceso de '+esc(u.name)+' ('+esc(u.email)+').');
+}
 
-/* ---------- Exportación / Backup ---------- */
-function saveFile(name,data,type){
-  try{
-    const blob=new Blob([data],{type});
-    const url=URL.createObjectURL(blob);
-    const a=document.createElement('a');
-    a.href=url;a.download=name;
-    document.body.appendChild(a);a.click();
-    setTimeout(()=>{try{document.body.removeChild(a)}catch(e){};URL.revokeObjectURL(url)},500);
-  }catch(e){console.warn('saveFile',e);toast('No se pudo descargar el archivo')}
-}
-function exportAllExcel(){
- const wb=XLSX.utils.book_new();
- const add=(name,arr)=>{if(arr.length){const ws=XLSX.utils.json_to_sheet(arr);XLSX.utils.book_append_sheet(wb,ws,name.slice(0,31))}};
- add('GPS',S.gps.map(g=>({IMEI:g.imei,Modelo:g.model,Almacen:wn(g.wh),Estado:g.status,SIM:g.sim&&SM(g.sim)?SM(g.sim).num:'',Notas:g.notes||''})));
- add('SIMs',S.sims.map(s=>({Numero:s.num,ICCID:s.iccid,Operadora:s.op,Plan:s.plan||'',Estado:s.status})));
- add('Vehiculos',S.veh.map(v=>({Codigo:v.code,Placa:v.placa,Marca:v.marca,Modelo:v.modelo,Anio:v.anio||'',VIN:v.vin,Cliente:v.cliente||'',GPS:v.gps&&G(v.gps)?G(v.gps).imei:'',Estado:v.status})));
- add('Empresas',S.companies.map(c=>({Nombre:c.name,RNC:c.rnc||'',Telefono:c.tel||'',Correo:c.email||'',Direccion:c.address||''})));
- add('Facturas',S.invoices.map(i=>({Numero:i.number,Fecha:i.date,Total:i.total,Estado:i.status})));
- add('Tecnicos',S.tech.map(t=>({Nombre:t.name,Telefono:t.tel||'',Zona:t.zone||'',Estado:t.status})));
- add('Historial',S.log.map(l=>({Fecha:l.date,Operacion:l.type,Vehiculo:l.veh||'',IMEI:l.imei||'',Tecnico:l.tech||'',Motivo:l.reason||'',Notas:l.notes||'',Por:l.by||''})));
- if(!wb.SheetNames.length)return toast('No hay datos para exportar');
- saveFile('gps-on-todo-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
-}
-function exportBackupJSON(){
- const data=JSON.stringify({version:1,exportedAt:new Date().toISOString(),data:S},null,2);
- S.lastBackup=today();
- addLog('Respaldo JSON','','','','','');
- commit();
- saveFile('gps-on-respaldo-'+today()+'.json',data,'application/json');
-}
-function importBackupJSON(input){
- const f=input.files&&input.files[0];if(!f)return;
- const r=new FileReader();
- r.onload=()=>{
-   try{
-     const parsed=JSON.parse(r.result);
-     const d=parsed.data||parsed;
-     if(!d||!d.wh)return toast('Archivo JSON inválido');
-     const keepMe=S.me,keepLogged=S.logged,keepQuick=S.quick;
-     S=Object.assign(blank(),d);
-     S.me=keepMe;S.logged=keepLogged;S.quick=keepQuick;
-     S.lastBackup=today();
-     commit();closeM();toast('Respaldo restaurado');
-   }catch(e){toast('No se pudo leer el JSON')}
- };
- r.readAsText(f);
+/* ---------- Respaldo / Exportación ---------- */
+function saveFile(name,content,type){
+  const blob=new Blob([content],{type:type||'application/octet-stream'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();
+  setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},800);
 }
 function backup(){
- modal(`<div class="sheet-head"><h3>Respaldo y exportación</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+  modal(`<div class="sheet-head"><h3>Respaldo y exportación</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+  <p style="font-size:13px;color:var(--text-2);margin:0 0 12px">Último respaldo: <b>${esc(S.lastBackup||'Nunca')}</b></p>
   <div class="actions">
-   <button class="btn primary" onclick="exportAllExcel()">📊 Exportar todo a Excel</button>
-   <button class="btn" onclick="exportBackupJSON()">💾 Respaldo JSON</button>
-   <button class="btn ghost full" onclick="document.getElementById('impJson').click()">📂 Restaurar JSON</button>
-   <input type="file" id="impJson" accept=".json" class="hidden" onchange="importBackupJSON(this)">
-  </div>
-  <p style="font-size:12px;color:var(--text-2);margin-top:12px">Último respaldo: ${esc(S.lastBackup||'Nunca')}</p>
-  <p style="font-size:12px;color:var(--text-3);margin-top:6px">Los archivos se descargan en tu dispositivo.</p>`);
+    <button class="btn primary full" onclick="doBackupJSON()">💾 Descargar respaldo JSON</button>
+    <button class="btn" onclick="exportAllExcel()">📊 Inventario Excel</button>
+    <button class="btn" onclick="exportAllPDF()">🖨 Resumen PDF</button>
+    <button class="btn ghost full" onclick="closeM()">Cerrar</button>
+  </div>`);
+}
+function doBackupJSON(){
+  S.lastBackup=today();
+  saveFile('respaldo-gps-on-'+today()+'.json',JSON.stringify(S,null,2),'application/json');
+  addLog('Respaldo','','','','','Respaldo JSON descargado');
+  closeM();commit();toast('Respaldo descargado');
+}
+function exportAllExcel(){
+  const wb=XLSX.utils.book_new();
+  const gpsWs=XLSX.utils.json_to_sheet(S.gps.map(g=>({IMEI:g.imei,Modelo:g.model,Almacen:wn(g.wh),Estado:g.status,SIM:g.sim&&SM(g.sim)?SM(g.sim).num:'',Notas:g.notes||''})));
+  XLSX.utils.book_append_sheet(wb,gpsWs,'GPS');
+  const simWs=XLSX.utils.json_to_sheet(S.sims.map(s=>({Numero:s.num,ICCID:s.iccid,Operadora:s.op,Plan:s.plan||'',Estado:s.status})));
+  XLSX.utils.book_append_sheet(wb,simWs,'SIMs');
+  const vehWs=XLSX.utils.json_to_sheet(S.veh.map(v=>{const g=v.gps&&G(v.gps);return {Codigo:v.code,Placa:v.placa,Marca:v.marca,Modelo:v.modelo,Anio:v.anio||'',Cliente:v.cliente||'',Estado:v.status,IMEI:g?g.imei:''}}));
+  XLSX.utils.book_append_sheet(wb,vehWs,'Vehiculos');
+  const compWs=XLSX.utils.json_to_sheet(S.companies.map(c=>({Nombre:c.name,RNC:c.rnc||'',Telefono:c.tel||'',Correo:c.email||'',Direccion:c.address||''})));
+  XLSX.utils.book_append_sheet(wb,compWs,'Empresas');
+  saveFile('inventario-general-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+  closeM();
+}
+function exportAllPDF(){
+  const rows=S.gps.map(g=>`<tr><td>${esc(g.imei)}</td><td>${esc(g.model)}</td><td>${esc(wn(g.wh))}</td><td>${esc(g.status)}</td></tr>`).join('');
+  $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Resumen general</h2><p>Fecha: ${esc(today())} · GPS: ${S.gps.length} · Vehículos: ${S.veh.length} · SIMs: ${S.sims.length}</p><table><thead><tr><th>IMEI</th><th>Modelo</th><th>Almacén</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table>`;
+  closeM();
+  setTimeout(()=>window.print(),120);
 }
 </script>
 </body>
