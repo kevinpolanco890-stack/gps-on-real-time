@@ -1,22 +1,38 @@
-const CACHE='gps-on-real-time-v3';
-self.addEventListener('install',e=>{self.skipWaiting()});
-self.addEventListener('activate',e=>{
-  e.waitUntil(
-    caches.keys()
-      .then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x))))
-      .then(()=>self.clients.claim())
+const CACHE_NAME = 'gps-on-real-time-v3';
+
+self.addEventListener('install', event => {
+  self.skipWaiting();
+  event.waitUntil(
+    caches.open(CACHE_NAME).then(cache =>
+      Promise.allSettled(
+        ['./', './index.html', './manifest.json'].map(u => cache.add(u).catch(() => null))
+      )
+    )
   );
 });
-self.addEventListener('fetch',e=>{
-  const req=e.request;
-  if(req.method!=='GET')return;
-  const url=new URL(req.url);
-  if(url.origin!==location.origin)return;
-  e.respondWith(
-    fetch(req).then(res=>{
-      const copy=res.clone();
-      caches.open(CACHE).then(c=>c.put(req,copy));
-      return res;
-    }).catch(()=>caches.match(req).then(r=>r||new Response('Sin conexión',{status:503,headers:{'Content-Type':'text/plain; charset=utf-8'}})))
+
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== CACHE_NAME).map(k => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', event => {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  event.respondWith(
+    fetch(req)
+      .then(res => {
+        if (res && res.status === 200 && res.type === 'basic') {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then(c => c.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() => caches.match(req).then(r => r || caches.match('./index.html')))
   );
 });
