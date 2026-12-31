@@ -1,0 +1,1190 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GPS ON REAL TIME</title>
+<link rel="manifest" href="manifest.json">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#070D19">
+<script>
+(function(){try{var t=localStorage.getItem('gps_theme');if(t==='light'||t==='dark')document.documentElement.setAttribute('data-theme',t)}catch(e){}})();
+</script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<style>
+:root{
+  --bg:#000000; --surface:#1C1C1E; --surface-2:#2C2C2E; --surface-3:#3A3A3C;
+  --border:rgba(255,255,255,.08); --border-strong:rgba(255,255,255,.16);
+  --text:#FFFFFF; --text-2:rgba(235,235,245,.62); --text-3:rgba(235,235,245,.32);
+  --accent:#0A84FF; --brand:#FFD60A; --green:#30D158; --orange:#FF9F0A; --red:#FF453A;
+  --r-sm:10px; --r-md:14px; --r-lg:18px; --r-xl:22px;
+  --sh-1:0 1px 2px rgba(0,0,0,.4); --sh-2:0 8px 24px rgba(0,0,0,.35); --sh-3:0 16px 48px rgba(0,0,0,.55);
+  --ease:cubic-bezier(.16,1,.3,1);
+  color-scheme:dark; box-sizing:border-box;
+  padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px);
+}
+:root[data-theme="light"]{
+  --bg:#F2F2F7; --surface:#FFFFFF; --surface-2:#EFEFF4; --surface-3:#E5E5EA;
+  --border:rgba(60,60,67,.12); --border-strong:rgba(60,60,67,.22);
+  --text:#000000; --text-2:rgba(60,60,67,.62); --text-3:rgba(60,60,67,.3);
+  --sh-1:0 1px 2px rgba(0,0,0,.06); --sh-2:0 8px 24px rgba(0,0,0,.08); --sh-3:0 16px 48px rgba(0,0,0,.16);
+  color-scheme:light;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text","SF Pro Display","Segoe UI",Roboto,system-ui,sans-serif;font-size:15px;line-height:1.4;-webkit-font-smoothing:antialiased}
+#root{min-height:100vh}
+.hidden{display:none!important}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.topbar{position:sticky;top:0;z-index:40;display:flex;align-items:center;gap:8px;padding:10px 14px;padding-top:calc(10px + env(safe-area-inset-top,0px));background:rgba(0,0,0,.72);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border-bottom:1px solid var(--border)}
+:root[data-theme="light"] .topbar{background:rgba(242,242,247,.78)}
+.brand{font-weight:800;font-style:italic;font-size:17px;letter-spacing:-.02em;white-space:nowrap;flex:0 0 auto}
+.brand span{color:var(--brand)}
+.search{flex:1;position:relative;min-width:0}
+.search input{width:100%;height:36px;border-radius:10px;border:none;background:var(--surface-2);color:var(--text);padding:0 12px 0 32px;font-size:14px;font-family:inherit;outline:none;transition:background .15s}
+.search input::placeholder{color:var(--text-3)}
+.search svg{position:absolute;left:10px;top:50%;transform:translateY(-50%);width:15px;height:15px;color:var(--text-3);pointer-events:none}
+.icon-btn{width:36px;height:36px;flex:0 0 36px;border-radius:10px;border:none;background:var(--surface-2);color:var(--text);font-size:15px;cursor:pointer;display:flex;align-items:center;justify-content:center;font-family:inherit;transition:transform .12s var(--ease),background .15s}
+.icon-btn:active{transform:scale(.92)}
+.syncbar{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 12px;font-size:11.5px;font-weight:600;cursor:pointer;border-bottom:1px solid var(--border);position:sticky;top:calc(56px + env(safe-area-inset-top,0px));z-index:35}
+.syncbar.ok{background:rgba(48,209,88,.14);color:var(--green)}
+.syncbar.warn{background:rgba(255,159,10,.16);color:var(--orange)}
+.syncbar.err{background:rgba(255,69,58,.18);color:var(--red)}
+main{max-width:680px;margin:0 auto;padding:0 14px calc(112px + env(safe-area-inset-bottom,0px))}
+.page{animation:pageIn .34s var(--ease)}
+@keyframes pageIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.page-head{padding:18px 2px 12px}
+.page-head h1{margin:0;font-size:32px;font-weight:800;letter-spacing:-.03em;line-height:1.1}
+.page-head .sub{margin:4px 0 0;color:var(--text-2);font-size:13px}
+.section-title{font-size:11.5px;font-weight:700;text-transform:uppercase;letter-spacing:.07em;color:var(--text-2);margin:22px 4px 8px}
+.card{background:var(--surface);border-radius:var(--r-lg);border:1px solid var(--border);overflow:hidden;animation:cardIn .4s var(--ease) both}
+@keyframes cardIn{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.row{display:flex;align-items:center;gap:12px;padding:12px 14px;cursor:pointer;transition:background .12s}
+.row:active{background:var(--surface-2)}
+.row+.row{border-top:1px solid var(--border)}
+.row-ic{width:34px;height:34px;border-radius:10px;background:var(--surface-2);display:flex;align-items:center;justify-content:center;font-size:15px;flex:0 0 34px}
+.row-main{flex:1;min-width:0}
+.row-t{font-size:15px;font-weight:600;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.row-s{font-size:12.5px;color:var(--text-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
+.row-r{flex:0 0 auto;font-size:13px;color:var(--text-2)}
+.chev{color:var(--text-3);font-size:18px;line-height:1}
+.pill{display:inline-block;font-size:11px;font-weight:700;padding:3px 8px;border-radius:99px;background:var(--surface-2);color:var(--text-2);white-space:nowrap;letter-spacing:.01em}
+.pill.g{color:var(--green);background:rgba(48,209,88,.16)}
+.pill.b{color:var(--accent);background:rgba(10,132,255,.16)}
+.pill.y{color:var(--brand);background:rgba(255,214,10,.15)}
+.pill.r{color:var(--red);background:rgba(255,69,58,.16)}
+.pill.m{color:var(--text-2);background:var(--surface-2)}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+.stat{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg);padding:14px;animation:cardIn .4s var(--ease) both}
+.stat-v{font-size:27px;font-weight:800;letter-spacing:-.03em;line-height:1.1}
+.stat-l{font-size:11.5px;color:var(--text-2);margin-top:3px;font-weight:500}
+.quick{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:6px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:none;border-radius:12px;padding:11px 14px;font-size:14px;font-weight:600;font-family:inherit;cursor:pointer;color:var(--text);background:var(--surface-2);transition:transform .12s var(--ease),background .15s,opacity .15s;white-space:nowrap}
+.btn:active{transform:scale(.97);opacity:.9}
+.btn.primary{background:var(--accent);color:#fff}
+.btn.ghost{background:transparent;border:1px solid var(--border-strong)}
+.btn.danger{color:var(--red)}
+.btn.block{width:100%}
+.btn.sm{padding:7px 11px;font-size:12.5px;border-radius:9px}
+.actions{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.actions .btn{width:100%}
+.actions .btn.full{grid-column:1/-1}
+.seg{display:flex;background:var(--surface-2);border-radius:12px;padding:3px;gap:2px;overflow-x:auto;-webkit-overflow-scrolling:touch}
+.seg button{flex:1;min-width:0;border:none;background:transparent;color:var(--text-2);padding:8px 10px;border-radius:9px;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;white-space:nowrap;transition:background .15s,color .15s}
+.seg button.on{background:var(--surface);color:var(--text);box-shadow:var(--sh-1)}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:2px 0 4px;margin-bottom:8px;-webkit-overflow-scrolling:touch}
+.chip{border:1px solid var(--border-strong);background:transparent;color:var(--text-2);padding:6px 12px;border-radius:99px;font-size:12.5px;font-weight:600;font-family:inherit;cursor:pointer;white-space:nowrap;transition:all .15s}
+.chip.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.field{display:block;margin-bottom:12px}
+.field>span{display:block;font-size:12px;color:var(--text-2);margin-bottom:5px;font-weight:500}
+.input,.select,.textarea{width:100%;background:var(--surface-2);border:1px solid transparent;border-radius:11px;padding:11px 12px;color:var(--text);font-size:15px;font-family:inherit;outline:none;transition:border-color .15s,background .15s}
+.textarea{resize:vertical;min-height:56px}
+.input:focus,.select:focus,.textarea:focus{border-color:var(--accent);background:var(--surface)}
+.backdrop{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;animation:fade .2s}
+@media(min-width:640px){.backdrop{align-items:center;padding:20px}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.sheet{background:var(--surface);width:100%;max-width:520px;max-height:90vh;overflow:auto;border-radius:22px 22px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom,0px));animation:sheetUp .34s var(--ease);border:1px solid var(--border)}
+@media(min-width:640px){.sheet{border-radius:22px}}
+@keyframes sheetUp{from{transform:translateY(40px);opacity:.5}to{transform:none;opacity:1}}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:10px}
+.sheet-head h3{margin:0;font-size:19px;font-weight:700;letter-spacing:-.02em}
+.sheet-head .icon-btn{width:30px;height:30px;flex:0 0 30px;font-size:13px}
+.kv{display:grid;gap:2px;margin-bottom:14px}
+.kv>div{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:14px;padding:8px 0;border-bottom:1px solid var(--border)}
+.kv>div:last-child{border-bottom:none}
+.kv span:first-child{color:var(--text-2);flex:0 0 auto}
+.kv b{font-weight:600;text-align:right;overflow-wrap:anywhere}
+.empty{padding:24px;text-align:center;color:var(--text-3);font-size:13.5px}
+.toast{position:fixed;left:50%;bottom:calc(104px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:99px;font-size:13px;font-weight:600;z-index:80;box-shadow:var(--sh-3);animation:toastIn .3s var(--ease);white-space:nowrap;max-width:90vw;overflow:hidden;text-overflow:ellipsis}
+@keyframes toastIn{from{opacity:0;transform:translate(-50%,12px)}to{opacity:1;transform:translate(-50%,0)}}
+.tabbar{position:fixed;left:0;right:0;bottom:0;z-index:50;display:flex;padding:6px 4px calc(6px + env(safe-area-inset-bottom,0px));background:rgba(0,0,0,.72);backdrop-filter:blur(20px) saturate(180%);-webkit-backdrop-filter:blur(20px) saturate(180%);border-top:1px solid var(--border)}
+:root[data-theme="light"] .tabbar{background:rgba(255,255,255,.8)}
+.tabbar button{flex:1;display:flex;flex-direction:column;align-items:center;gap:3px;background:none;border:none;padding:6px 0;color:var(--text-3);font-size:10.5px;font-weight:600;font-family:inherit;cursor:pointer;transition:color .15s}
+.tabbar button.on{color:var(--accent)}
+.tabbar svg{width:24px;height:24px}
+#splash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(circle at 50% 40%,#0d1f46 0%,#070D19 58%,#030712 100%);color:#F8FAFC;font-family:system-ui,-apple-system,sans-serif;transition:opacity .6s ease,visibility .6s;overflow:hidden;padding:24px}
+#splash::before{content:"";position:absolute;inset:-20%;pointer-events:none;background:radial-gradient(circle at 50% 38%,rgba(37,99,235,.28),transparent 55%),radial-gradient(circle at 80% 80%,rgba(74,222,128,.12),transparent 45%)}
+#splash.hide{opacity:0;visibility:hidden;pointer-events:none}
+.splash-logo-wrap{position:relative;display:flex;align-items:center;justify-content:center;margin-bottom:4px}
+.radar{position:absolute;width:330px;height:330px;max-width:86vw;max-height:86vw;border-radius:50%;background:conic-gradient(from 0deg,rgba(74,222,128,0) 0deg,rgba(74,222,128,.22) 55deg,rgba(74,222,128,0) 120deg);animation:radarSpin 3.6s linear infinite;opacity:.8;-webkit-mask:radial-gradient(circle,transparent 0 42%,#000 43% 70%,transparent 71%);mask:radial-gradient(circle,transparent 0 42%,#000 43% 70%,transparent 71%)}
+@keyframes radarSpin{to{transform:rotate(360deg)}}
+.splash-logo{width:min(66vw,270px);height:auto;display:block;position:relative;z-index:2;animation:logoIn .85s cubic-bezier(.2,.85,.25,1.15) both;filter:drop-shadow(0 12px 30px rgba(0,0,0,.55))}
+@keyframes logoIn{0%{opacity:0;transform:scale(.82) translateY(12px)}60%{opacity:1;transform:scale(1.03)}100%{transform:scale(1)}}
+.sweep{transform-box:view-box;transform-origin:256px 225px;animation:sweepSpin 4.2s linear infinite}
+@keyframes sweepSpin{to{transform:rotate(360deg)}}
+.sat{transform-box:fill-box;transform-origin:center;animation:satFloat 3.4s ease-in-out infinite}
+@keyframes satFloat{0%,100%{transform:translateY(0) rotate(0deg)}50%{transform:translateY(-9px) rotate(2.5deg)}}
+.wave{transform-box:view-box;transform-origin:170px 128px;animation:wavePulse 2.1s ease-out infinite;opacity:0}
+.w2{animation-delay:.35s}.w3{animation-delay:.7s}
+@keyframes wavePulse{0%{opacity:0;transform:scale(.72)}18%{opacity:.95}70%{opacity:.25;transform:scale(1.12)}100%{opacity:0;transform:scale(1.22)}}
+.arc{animation:arcPulse 2.2s ease-in-out infinite}.arc-r{animation-delay:.5s}
+@keyframes arcPulse{0%,100%{opacity:.95}50%{opacity:.5}}
+.shine{animation:shineMove 3.2s ease-in-out infinite}
+@keyframes shineMove{0%{transform:translateX(0)}55%,100%{transform:translateX(760px)}}
+.splash-tag{font-size:14px;letter-spacing:.42em;color:#94A3B8;font-style:italic;font-weight:700;margin-top:2px;animation:tagIn .8s .35s both}
+@keyframes tagIn{from{opacity:0;letter-spacing:.2em}to{opacity:1;letter-spacing:.42em}}
+.splash-bar{width:min(230px,62vw);height:6px;border-radius:99px;background:rgba(148,163,184,.18);overflow:hidden;margin-top:22px;position:relative}
+.splash-bar span{position:absolute;inset:0;border-radius:99px;background:linear-gradient(90deg,#2563EB,#4ade80,#FACC15);transform-origin:left center;animation:barFill 1.9s cubic-bezier(.25,.75,.3,1) forwards}
+@keyframes barFill{0%{transform:scaleX(0)}100%{transform:scaleX(1)}}
+.splash-txt{margin-top:10px;font-size:10.5px;letter-spacing:.18em;color:#94A3B8;text-transform:uppercase}
+@media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
+@media print{html,body{background:#fff!important}body>*:not(#pr){display:none!important}:root{padding:0}#pr{display:block;color:#000;font-family:system-ui,Arial,sans-serif}#pr h1{font-size:18px;margin:0}#pr h2{font-size:15px;margin:2px 0}#pr h3{font-size:13px;margin:14px 0 4px}#pr p{font-size:11px;color:#444;margin:0 0 6px}#pr table{width:100%;border-collapse:collapse;font-size:11px}#pr th,#pr td{border:1px solid #999;padding:3px 6px;text-align:left}#pr th{background:#e5e7eb}#pr tr{break-inside:avoid}}
+</style>
+</head><body>
+<div id="splash">
+  <div class="splash-logo-wrap">
+    <div class="radar"></div>
+    <svg class="splash-logo" viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg" aria-label="GPS ON">
+      <defs>
+        <radialGradient id="globeOcean" cx="42%" cy="35%" r="70%"><stop offset="0" stop-color="#38bdf8"/><stop offset=".58" stop-color="#0284c7"/><stop offset="1" stop-color="#0369a1"/></radialGradient>
+        <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f8fafc"/><stop offset=".5" stop-color="#64748b"/><stop offset="1" stop-color="#e2e8f0"/></linearGradient>
+        <radialGradient id="badgeBg" cx="50%" cy="42%" r="65%"><stop offset="0" stop-color="#16408f"/><stop offset=".68" stop-color="#08235f"/><stop offset="1" stop-color="#031030"/></radialGradient>
+        <linearGradient id="panelGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#93c5fd"/><stop offset=".5" stop-color="#1d4ed8"/><stop offset="1" stop-color="#60a5fa"/></linearGradient>
+        <linearGradient id="gpsGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".5" stop-color="#e2e8f0"/><stop offset="1" stop-color="#94a3b8"/></linearGradient>
+        <linearGradient id="onGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fef08a"/><stop offset=".5" stop-color="#facc15"/><stop offset="1" stop-color="#f97316"/></linearGradient>
+        <linearGradient id="sweepGrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".55"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient>
+        <clipPath id="globeClip"><circle cx="256" cy="225" r="118"/></clipPath>
+        <clipPath id="badgeClip"><circle cx="256" cy="256" r="222"/></clipPath>
+        <filter id="softShadow" x="-30%" y="-30%" width="160%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000" flood-opacity=".55"/></filter>
+      </defs>
+      <circle cx="256" cy="256" r="244" fill="#ffffff" filter="url(#softShadow)"/>
+      <circle cx="256" cy="256" r="228" fill="url(#badgeBg)"/>
+      <circle cx="256" cy="256" r="222" fill="none" stroke="url(#rim)" stroke-width="14"/>
+      <circle cx="256" cy="256" r="211" fill="none" stroke="#1d4ed8" stroke-width="8" opacity=".9"/>
+      <g clip-path="url(#globeClip)">
+        <circle cx="256" cy="225" r="118" fill="url(#globeOcean)"/>
+        <g fill="none" stroke="#fff" stroke-opacity=".14" stroke-width="2"><ellipse cx="256" cy="225" rx="118" ry="38"/><ellipse cx="256" cy="225" rx="68" ry="118"/><path d="M138 225 H374"/></g>
+        <path d="M150 155 C185 125 240 135 265 165 C245 200 190 210 155 185 Z" fill="#84cc16"/>
+        <path d="M200 115 C235 100 285 115 298 148 C260 162 215 152 200 115 Z" fill="#eab308"/>
+        <path d="M288 195 C333 185 360 230 333 278 C297 264 278 228 288 195 Z" fill="#22c55e"/>
+        <path d="M152 235 C178 250 195 290 168 308 C145 285 138 258 152 235 Z" fill="#a3e635"/>
+        <g class="sweep"><path d="M256 225 L256 107 A118 118 0 0 1 358 166 Z" fill="url(#sweepGrad)"/></g>
+      </g>
+      <circle cx="256" cy="225" r="118" fill="none" stroke="#0b2e73" stroke-width="7"/>
+      <path class="arc arc-o" d="M429 366 A205 205 0 0 1 243 461" fill="none" stroke="#f97316" stroke-width="14" stroke-linecap="round"/>
+      <path class="arc arc-r" d="M181 447 A205 205 0 0 1 71 343" fill="none" stroke="#ef4444" stroke-width="14" stroke-linecap="round"/>
+      <g fill="none" stroke="#4ade80" stroke-linecap="round">
+        <path class="wave w1" d="M211.4 135.3 A42 42 0 0 1 162.7 169.4" stroke-width="8"/>
+        <path class="wave w2" d="M233 139 A64 64 0 0 1 158.9 191" stroke-width="7"/>
+        <path class="wave w3" d="M254.7 143 A86 86 0 0 1 155.1 212.7" stroke-width="6"/>
+      </g>
+      <g class="sat"><g transform="translate(155 108) rotate(-35.5)">
+        <rect x="-88" y="-18" width="48" height="36" rx="3" fill="url(#panelGrad)" stroke="#0f172a" stroke-width="4"/>
+        <rect x="40" y="-18" width="48" height="36" rx="3" fill="url(#panelGrad)" stroke="#0f172a" stroke-width="4"/>
+        <rect x="-38" y="-22" width="76" height="44" rx="14" fill="#e2e8f0" stroke="#0f172a" stroke-width="4"/>
+        <rect x="-3" y="20" width="6" height="10" fill="#94a3b8"/>
+        <path d="M-18 28 A18 18 0 0 1 18 28 Z" fill="#cbd5e1" stroke="#0f172a" stroke-width="4"/>
+      </g></g>
+      <g transform="translate(256 248) rotate(-3.4) scale(1.06 1) translate(-256 -248)">
+        <text x="256" y="248" text-anchor="middle" dominant-baseline="central" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="136" fill="#04122e" stroke="#04122e" stroke-width="30" stroke-linejoin="round">GPS</text>
+        <text x="256" y="248" text-anchor="middle" dominant-baseline="central" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="136" fill="url(#gpsGrad)" stroke="#0b2e73" stroke-width="10" stroke-linejoin="round">GPS</text>
+      </g>
+      <g transform="translate(256 352) rotate(-3.4) scale(1.06 1) translate(-256 -352)">
+        <text x="256" y="352" text-anchor="middle" dominant-baseline="central" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="108" fill="#04122e" stroke="#04122e" stroke-width="26" stroke-linejoin="round">ON</text>
+        <text x="256" y="352" text-anchor="middle" dominant-baseline="central" font-family="'Arial Black',Impact,sans-serif" font-weight="900" font-size="108" fill="url(#onGrad)" stroke="#7c2d12" stroke-width="8" stroke-linejoin="round">ON</text>
+      </g>
+      <g clip-path="url(#badgeClip)"><g transform="skewX(-22)"><rect class="shine" x="-260" y="-50" width="90" height="620" fill="#fff" opacity=".18"/></g></g>
+    </svg>
+  </div>
+  <div class="splash-tag">REAL TIME</div>
+  <div class="splash-bar"><span></span></div>
+  <div class="splash-txt">Cargando sistema</div>
+</div>
+<div id="root"></div>
+<div id="modal"></div>
+<div id="pr"></div>
+<script>
+/* ============================================================
+   GPS ON REAL TIME — app.js (single-file PWA)
+   ============================================================ */
+
+const firebaseConfig={
+  apiKey:"AIzaSyCi-oYLHDVCd0IIMjqxilvzzyZUqFW28ZQ",
+  authDomain:"gps-on-real-time-2090f.firebaseapp.com",
+  databaseURL:"https://gps-on-real-time-2090f-default-rtdb.firebaseio.com",
+  projectId:"gps-on-real-time-2090f",
+  storageBucket:"gps-on-real-time-2090f.firebasestorage.app",
+  messagingSenderId:"710464921188",
+  appId:"1:710464921188:web:1ed1b4fde2aebc1e668971"
+};
+
+let fbApp=null,fbAuth=null,fbDb=null,rtStarted=false,rtUnsubs=[];
+let SYNC_STATUS={state:'init',msg:'Iniciando…',extra:'',time:''},LAST_ERR_TOAST='';
+let _pendingName='';
+
+function setStatus(state,msg,extra){
+  SYNC_STATUS={state,msg,extra:extra||'',time:new Date().toLocaleTimeString()};
+  const el=document.getElementById('syncbar');
+  if(el){
+    el.className='syncbar '+(state==='ok'?'ok':state==='err'?'err':'warn');
+    el.innerHTML=`<span>${state==='ok'?'🟢':state==='err'?'🔴':'🟡'} ${esc(msg)}</span><span style="opacity:.75;font-size:11px">${esc(SYNC_STATUS.time)}</span>`;
+    el.onclick=diagModal;
+  }
+}
+function showErrOnce(e,prefix){
+  const code=(e&&(e.code||e.message))||'error';
+  const key=prefix+code;
+  if(LAST_ERR_TOAST!==key){LAST_ERR_TOAST=key;toast(prefix+': '+code);setTimeout(()=>{LAST_ERR_TOAST=''},4000)}
+}
+function diagModal(){
+  const u=fbAuth&&fbAuth.currentUser;
+  const appWarn=String(firebaseConfig.appId||'').includes(':android:')?'<div style="color:var(--orange);font-size:12px;margin-top:6px">⚠️ El appId actual es de Android. Para Web conviene registrar una app Web (&lt;/&gt;) en Firebase.</div>':'';
+  modal(`<div class="sheet-head"><h3>Estado de conexión</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+   <div class="kv">
+    <div><span>Estado</span>${pill(SYNC_STATUS.state==='ok'?'Activo':SYNC_STATUS.state==='err'?'Perdido':'Conectando')}</div>
+    <div><span>Mensaje</span><b style="font-size:12.5px">${esc(SYNC_STATUS.msg)}</b></div>
+    ${SYNC_STATUS.extra?`<div><span>Detalle</span><b style="font-size:12px">${esc(SYNC_STATUS.extra)}</b></div>`:''}
+    <div><span>Usuario</span><b style="font-size:12px">${esc(u?u.email:'No autenticado')}</b></div>
+    <div><span>UID</span><b class="mono" style="font-size:11px">${esc(u?u.uid:'—')}</b></div>
+    <div><span>Firebase</span><b>${window.firebase?'Cargado':'No cargó'}</b></div>
+    <div><span>Firestore</span><b>${fbDb?'Inicializado':'No inicializado'}</b></div>
+    <div><span>Escuchadores RT</span><b>${rtStarted?'Activos ('+rtUnsubs.length+')':'Detenidos'}</b></div>
+    <div><span>Proyecto</span><b class="mono" style="font-size:11px">${esc(firebaseConfig.projectId)}</b></div>
+   </div>${appWarn}
+   <p style="font-size:12px;color:var(--text-2);margin:0 0 10px">Si el estado es 🔴, toca Reconectar. Si dice <b>not-found</b> o <b>failed-precondition</b>, debes crear <b>Cloud Firestore</b> en la consola de Firebase (no solo Realtime Database).</p>
+   <div class="actions">
+    <button class="btn primary" onclick="forceReconnect()">🔄 Reconectar</button>
+    <button class="btn" onclick="testFirestore()">🧪 Probar lectura</button>
+    <button class="btn ghost full" onclick="closeM()">Cerrar</button>
+   </div>`);
+}
+async function testFirestore(){
+  if(!fbDb)return setStatus('err','Firestore no inicializado'),diagModal();
+  try{
+    setStatus('warn','Probando Firestore…');
+    const t0=Date.now();
+    const d=await fbDb.collection('config').doc('main').get();
+    setStatus('ok','Firestore OK ('+(Date.now()-t0)+' ms)',d.exists?'config/main existe':'config/main aún no existe');
+  }catch(e){
+    setStatus('err','Error Firestore: '+(e.code||e.message),e.message||'');
+  }
+  diagModal();
+}
+async function forceReconnect(){
+  if(!fbDb||!fbAuth||!fbAuth.currentUser)return setStatus('err','Sin sesión de Firebase'),diagModal();
+  try{
+    setStatus('warn','Reconectando Firestore…');
+    stopRealtime();
+    try{await fbDb.enableNetwork()}catch(e){}
+    initDone=false;
+    await initCloud();
+    closeM();
+  }catch(e){
+    setStatus('err','Fallo al reconectar: '+(e.code||e.message),e.message||'');
+    diagModal();
+  }
+}
+function stopRealtime(){
+  rtUnsubs.forEach(u=>{try{u()}catch(e){}});
+  rtUnsubs=[];
+  rtStarted=false;
+}
+try{
+  if(window.firebase){
+    fbApp=firebase.initializeApp(firebaseConfig);
+    fbAuth=firebase.auth();
+    fbDb=firebase.firestore();
+    fbAuth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(()=>{});
+    setStatus('warn','Firebase cargado · esperando sesión');
+  }else{
+    setStatus('err','Firebase no cargó (revise internet)');
+  }
+}catch(e){
+  console.warn('Firebase init:',e);
+  setStatus('err','Error al iniciar Firebase: '+(e.code||e.message));
+}
+const K='gps_on_real_time_v1';
+const XT='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+const ORD=['Disponible (Nuevo)','Disponible (Reacondicionado)','En Revisión / Dañado','Desinstalado'];
+const CLOUD_COLS=['gps','sims','veh','tech','companies','invoices','log','ship'];
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const uid=()=>Math.random().toString(36).slice(2,10),$=s=>document.querySelector(s);
+const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,10)};
+const daysAgo=d=>d?Math.floor((new Date(today())-new Date(d))/86400000):999;
+const isAv=g=>g.status.startsWith('Disponible'),isDFC=w=>w.name.trim().toLowerCase()==='dfc santiago';
+const blank=()=>({owner:null,logged:false,quick:false,wh:[{id:'w1',name:'On Real Time'},{id:'w2',name:'DFC Santiago'}],gps:[],sims:[],veh:[],tech:[{id:'t_kevin',name:'Kevin',tel:'',zone:'',status:'Activo'}],kevin:1,users:[],me:null,ship:[],log:[],seq:0,lastBackup:'',invOpts:{gps:1,sims:1,veh:1},companies:[],invoices:[],seqInv:0});
+
+let S,tab='Panel',cw='w1',whMode='gps',sel=new Set(),built=false,initDone=false,whF='',histF={from:'',to:'',type:'',tech:'',q:''};
+try{S=JSON.parse(localStorage.getItem(K))}catch(e){}
+if(!S||!S.wh){S=blank()}
+if(!S.companies)S.companies=[];
+if(!S.invoices)S.invoices=[];
+if(!S.seqInv)S.seqInv=0;
+if(!S.users)S.users=[];
+if(S.me===undefined)S.me=null;
+if(!S.invOpts)S.invOpts={gps:1,sims:1,veh:1};
+if(S.lastBackup===undefined)S.lastBackup='';
+if(!S.kevin){S.kevin=1;if(!S.tech.some(t=>/^kevin/i.test(t.name)))S.tech.push({id:uid(),name:'Kevin',tel:'',zone:'',status:'Activo'})}
+const wn=id=>(S.wh.find(w=>w.id===id)||{}).name||'—';
+const G=id=>S.gps.find(g=>g.id===id),SM=id=>S.sims.find(s=>s.id===id),V=id=>S.veh.find(v=>v.id===id),TN=id=>(S.tech.find(t=>t.id===id)||{}).name||'';
+const TO=()=>S.tech.filter(t=>t.status==='Activo').map(t=>[t.id,t.name]).concat([['__new','+ Agregar técnico nuevo…']]);
+const WO=()=>S.wh.map(w=>[w.id,w.name]);
+const isNT=f=>Array.isArray(f.opts)&&f.opts.some(o=>o[0]==='__new');
+let LAST_SYNC={cols:{}},syncing=false,needSync=false;
+
+/* ============ ROLE SYSTEM (faltaba) ============ */
+const ROLES={
+  'Propietario':'Control total del sistema',
+  'Administrador':'Gestión completa excepto cuentas',
+  'Técnico':'Registro operativo (instalar/desinstalar)',
+  'Consulta':'Solo lectura'
+};
+const RK={'Consulta':1,'Técnico':2,'Administrador':3,'Propietario':4};
+function meU(){return (S.users||[]).find(u=>u.id===S.me)||null}
+function role(){const u=meU();return u?u.role:'Consulta'}
+function can(perm){
+  const r=role();
+  if(r==='Propietario')return true;
+  if(perm==='owner')return false;
+  if(perm==='acc')return r==='Administrador';
+  if(perm==='del')return r==='Administrador';
+  if(perm==='write')return r==='Administrador'||r==='Técnico';
+  return true;
+}
+
+/* ============ FILE HELPERS (faltaba) ============ */
+function saveFile(name,data,type){
+  try{
+    const blob=new Blob([data],{type:type||'application/octet-stream'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=name;document.body.appendChild(a);a.click();
+    setTimeout(()=>{URL.revokeObjectURL(url);a.remove()},500);
+  }catch(e){toast('No se pudo descargar: '+e.message)}
+}
+
+function chunkWriter(){
+  let b=fbDb.batch(),ops=0,promises=[];
+  return{
+    set:(ref,data)=>{b.set(ref,data);ops++;if(ops>=400){promises.push(b.commit().catch(e=>console.warn('Batch',e)));b=fbDb.batch();ops=0}},
+    del:(ref)=>{b.delete(ref);ops++;if(ops>=400){promises.push(b.commit().catch(e=>console.warn('Batch',e)));b=fbDb.batch();ops=0}},
+    commit:async()=>{if(ops>0)promises.push(b.commit());await Promise.all(promises)}
+  };
+}
+async function syncToCloud(){
+  if(!fbDb||!fbAuth||!fbAuth.currentUser)return;
+  if(!initDone)return;
+  if(S.quick)return;
+  if(role()==='Consulta')return;
+  if(syncing){needSync=true;return}
+  syncing=true;
+  try{
+    const w=chunkWriter();
+    const cfg={wh:S.wh,seq:S.seq,seqInv:S.seqInv,invOpts:S.invOpts,lastBackup:S.lastBackup,kevin:S.kevin};
+    w.set(fbDb.collection('config').doc('main'),cfg);
+    const nextCols={};
+    CLOUD_COLS.forEach(col=>{
+      const arr=S[col]||[],prev=LAST_SYNC.cols[col]||{},cur={};
+      arr.forEach(item=>{const str=JSON.stringify(item);cur[item.id]=str;if(prev[item.id]!==str)w.set(fbDb.collection(col).doc(item.id),item)});
+      Object.keys(prev).forEach(id=>{if(!cur[id])w.del(fbDb.collection(col).doc(id))});
+      nextCols[col]=cur;
+    });
+    await w.commit();
+    CLOUD_COLS.forEach(col=>{LAST_SYNC.cols[col]=nextCols[col]});
+    if(SYNC_STATUS.state==='err')setStatus('ok','Sincronizado con Firestore');
+  }catch(e){
+    console.warn('Sync error',e);
+    setStatus('err','Error al guardar: '+(e.code||e.message),e.message||'');
+    showErrOnce(e,'Guardar');
+  }
+  syncing=false;
+  if(needSync){needSync=false;syncToCloud()}
+}
+function startRealtime(){
+  if(!fbDb||rtStarted)return;
+  if(!fbAuth||!fbAuth.currentUser)return;
+  rtStarted=true;
+  rtUnsubs.push(fbDb.collection('config').doc('main').onSnapshot(d=>{
+    if(d.exists){const x=d.data();['wh','seq','seqInv','invOpts','lastBackup','kevin'].forEach(k=>{if(x[k]!==undefined)S[k]=x[k]});if(!S.wh.find(w=>w.id===cw))cw=S.wh[0]?.id||'w1'}
+    try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+    setStatus('ok','Tiempo real activo · config');
+    if(built)renderMain();
+  },e=>{
+    console.warn('cfg snap',e);
+    setStatus('err','Error config: '+(e.code||e.message),e.message||'');
+    showErrOnce(e,'Config');
+  }));
+  rtUnsubs.push(fbDb.collection('users').onSnapshot(snap=>{
+    S.users=snap.docs.map(d=>({id:d.id,...d.data()}));
+    const u=meU();if(u&&u.scopeWh&&u.scopeWh!=='all')cw=u.scopeWh;
+    setStatus('ok','Tiempo real activo · usuarios');
+    if(built)renderMain();
+  },e=>{
+    console.warn('users snap',e);
+    setStatus('err','Error usuarios: '+(e.code||e.message),e.message||'');
+    showErrOnce(e,'Usuarios');
+  }));
+  CLOUD_COLS.forEach(col=>{
+    rtUnsubs.push(fbDb.collection(col).onSnapshot(snap=>{
+      S[col]=snap.docs.map(d=>({id:d.id,...d.data()}));
+      const cur={};S[col].forEach(item=>cur[item.id]=JSON.stringify(item));
+      LAST_SYNC.cols[col]=cur;
+      try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+      setStatus('ok','Tiempo real activo · '+col+' ('+snap.docs.length+')');
+      if(built)renderMain();
+    },e=>{
+      console.warn(col+' snap',e);
+      setStatus('err','Error en '+col+': '+(e.code||e.message),e.message||'');
+      showErrOnce(e,col);
+    }));
+  });
+}
+async function initCloud(){
+  if(!fbDb||!fbAuth||!fbAuth.currentUser)return;
+  try{
+    setStatus('warn','Conectando con Firestore…');
+    const cfg=await fbDb.collection('config').doc('main').get();
+    if(!cfg.exists){
+      const prev=initDone;initDone=true;
+      try{await syncToCloud()}finally{initDone=prev}
+    }else{
+      const x=cfg.data();
+      ['wh','seq','seqInv','invOpts','lastBackup','kevin'].forEach(k=>{if(x[k]!==undefined)S[k]=x[k]});
+    }
+    setStatus('ok','Conectado · activando tiempo real');
+  }catch(e){
+    console.warn('initCloud',e);
+    setStatus('err','Error al leer Firestore: '+(e.code||e.message),e.message||'');
+    showErrOnce(e,'Firestore');
+  }
+  initDone=true;
+  startRealtime();
+}
+document.addEventListener('visibilitychange',()=>{
+  if(!document.hidden&&fbDb&&fbAuth&&fbAuth.currentUser){
+    try{fbDb.enableNetwork().catch(()=>{})}catch(e){}
+    syncToCloud();
+  }
+});
+window.addEventListener('online',()=>{
+  setStatus('ok','Conexión restablecida');
+  if(fbDb&&fbAuth&&fbAuth.currentUser){
+    try{fbDb.enableNetwork().catch(()=>{})}catch(e){}
+    syncToCloud();
+  }
+});
+window.addEventListener('offline',()=>setStatus('err','Sin conexión a internet'));
+
+const ICO={
+  panel:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
+  box:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>`,
+  car:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>`,
+  building:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 21V5a2 2 0 012-2h8a2 2 0 012 2v16"/><path d="M16 8h2a2 2 0 012 2v11"/><path d="M4 21h18"/><path d="M8 7h4M8 11h4M8 15h4"/></svg>`,
+  more:`<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>`
+};
+const SPLASH_T0=Date.now(),SPLASH_MIN=1500;
+function hideSplash(){
+  const el=document.getElementById('splash');
+  if(!el||el.classList.contains('hide'))return;
+  const wait=Math.max(0,SPLASH_MIN-(Date.now()-SPLASH_T0));
+  setTimeout(()=>{el.classList.add('hide');setTimeout(()=>{if(el&&el.parentNode)el.parentNode.removeChild(el)},650)},wait);
+}
+function toggleTheme(){
+  const cur=document.documentElement.getAttribute('data-theme')==='light'?'light':'dark',next=cur==='light'?'dark':'light';
+  document.documentElement.setAttribute('data-theme',next);
+  try{localStorage.setItem('gps_theme',next)}catch(e){}
+  const m=document.querySelector('meta[name="theme-color"]');if(m)m.content=next==='light'?'#F2F2F7':'#070D19';
+  renderMain();
+}
+function themeIcon(){return document.documentElement.getAttribute('data-theme')==='light'?'🌙':'☀️'}
+(function initPWA(){
+  try{
+    const addMeta=(n,c)=>{const m=document.createElement('meta');m.name=n;m.content=c;document.head.appendChild(m)};
+    addMeta('apple-mobile-web-app-capable','yes');
+    addMeta('apple-mobile-web-app-status-bar-style','black-translucent');
+    addMeta('apple-mobile-web-app-title','GPS ON');
+    const ti=document.createElement('link');ti.rel='apple-touch-icon';ti.href='icon-192.svg';document.head.appendChild(ti);
+    const fv=document.createElement('link');fv.rel='icon';fv.type='image/svg+xml';fv.href='icon-192.svg';document.head.appendChild(fv);
+    if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(r=>{try{r.update()}catch(e){}}).catch(()=>{})}
+  }catch(e){}
+})();
+let _installPrompt=null;
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();_installPrompt=e});
+async function doInstall(){
+  if(_installPrompt){_installPrompt.prompt();const r=await _installPrompt.userChoice;if(r.outcome==='accepted')toast('App instalada');_installPrompt=null;return}
+  const isIOS=/iphone|ipad|ipod/i.test(navigator.userAgent);
+  modal(`<div class="sheet-head"><h3>Instalar app</h3><button class="icon-btn" onclick="closeM()">✕</button></div><p style="font-size:14px;color:var(--text-2);margin:0 0 12px">${isIOS?'En <b>Safari</b> toca <b>Compartir</b> → <b>Agregar a pantalla de inicio</b>.':'En <b>Chrome</b> toca el menú (⋮) → <b>Instalar app</b> o <b>Agregar a pantalla de inicio</b>.'}</p><div class="actions"><button class="btn primary full" onclick="closeM()">Entendido</button></div>`);
+}
+function openScanner(cb){
+  if(!window.Html5Qrcode)return toast('El escáner aún no ha cargado');
+  const m=document.createElement('div');m.id='scanModal';m.className='backdrop';m.style.alignItems='center';
+  m.innerHTML=`<div class="sheet" style="max-width:420px"><div class="sheet-head"><h3>Escanear código</h3><button class="icon-btn" onclick="closeScanner()">✕</button></div><div id="qr-reader" style="width:100%;border-radius:12px;overflow:hidden"></div><p id="qr-err" style="color:var(--red);font-size:13px;margin-top:10px"></p></div>`;
+  document.body.appendChild(m);
+  setTimeout(()=>{
+    try{window._scanner=new Html5Qrcode('qr-reader')}catch(e){return}
+    window._scanner.start({facingMode:'environment'},{fps:10,qrbox:{width:250,height:250}},txt=>{const v=txt.trim();closeScanner();cb(v)},()=>{}).catch(err=>{const e=document.getElementById('qr-err');if(e)e.textContent='No se pudo abrir la cámara: '+(err.message||err)});
+  },180);
+}
+function closeScanner(){
+  if(window._scanner){try{window._scanner.stop().then(()=>{try{window._scanner.clear()}catch(e){};window._scanner=null}).catch(()=>{window._scanner=null})}catch(e){window._scanner=null}}
+  const m=document.getElementById('scanModal');if(m)m.remove();
+}
+function scanInto(id,after){openScanner(v=>{const el=document.getElementById(id);if(el){el.value=v;el.dispatchEvent(new Event('input',{bubbles:true}))}if(after)after()})}
+function demo(silent){
+ if(S.gps.some(g=>g.imei==='358000000000001'))return toast('Los datos de prueba ya están cargados');
+ const t1=uid(),t2=uid(),s1=uid(),s2=uid(),s3=uid(),g1=uid(),v1=uid(),c1=uid();
+ S.companies=S.companies||[];
+ S.companies.push({id:c1,name:'Transporte Demo SRL',rnc:'131-00000-1',tel:'809-555-0200',email:'',address:''});
+ S.tech.push({id:t1,name:'Carlos Méndez',tel:'809-555-0101',zone:'Santo Domingo',status:'Activo'},{id:t2,name:'Luis Peña',tel:'809-555-0102',zone:'Santiago',status:'Activo'});
+ S.sims.push({id:s1,num:'809-555-1001',iccid:'8901000001',op:'Claro',plan:'M2M 1GB',status:'Activa en GPS'},{id:s2,num:'809-555-1002',iccid:'8901000002',op:'Altice',plan:'M2M 1GB',status:'Disponible'},{id:s3,num:'809-555-1003',iccid:'8901000003',op:'Viva',plan:'',status:'Disponible'});
+ S.gps.push({id:g1,imei:'358000000000001',model:'NT20',wh:'w1',status:'Instalado',sim:s1,notes:''},{id:uid(),imei:'358000000000002',model:'Coban 303',wh:'w1',status:'Disponible (Nuevo)',sim:null,notes:''},{id:uid(),imei:'358000000000003',model:'Teltonika FMB920',wh:'w2',status:'Disponible (Nuevo)',sim:null,notes:''},{id:uid(),imei:'358000000000004',model:'NT20',wh:'w2',status:'Disponible (Reacondicionado)',sim:null,notes:''});
+ S.seq++;S.veh.push({id:v1,code:'VEH-001',marca:'Toyota',modelo:'Hilux',anio:'2020',color:'Blanco',placa:'A123456',vin:'JTFDEMO0001',tipo:'Yipeta',loc:'Relay bajo tablero',cliente:'Transporte Demo SRL',tel:'809-555-0200',doc:'131-00000-1',status:'Activo / Instalado',gps:g1,companyId:c1});
+ S.log.push({id:uid(),date:today(),type:'Instalación',veh:'VEH-001',imei:'358000000000001',tech:'Carlos Méndez',reason:'',notes:'Dato de prueba',by:'Sistema'});
+ if(!silent){toast('Datos de prueba cargados');commit()}
+}
+function addLog(type,veh,imei,tech,reason,notes,date){
+ let by='Sistema';try{const u=(S.users||[]).find(u=>u.id===S.me);by=u?u.name:(S.logged?'Modo Rápido':'Sistema')}catch(e){}
+ S.log.push({id:uid(),date:date||today(),type,veh,imei,tech,reason,notes,by});
+}
+function commit(){try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}syncToCloud();app()}
+function toast(m){const d=document.createElement('div');d.className='toast';d.textContent=m;document.body.appendChild(d);setTimeout(()=>d.remove(),2600)}
+function modal(h){$('#modal').innerHTML=`<div class="backdrop" onclick="if(event.target===this)closeM()"><div class="sheet">${h}</div></div>`}
+function closeM(){$('#modal').innerHTML=''}
+const oh=l=>l.map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');
+function form(title,F,ok,lab='Confirmar',msg='',perm){
+ const need=perm||(lab==='Eliminar'?'del':'write');
+ if(!can(need))return toast(need==='owner'?'Solo el propietario puede hacer esto':need==='acc'?'Su rol no permite gestionar cuentas':need==='del'?'Su rol no permite eliminar':'Su cuenta es de solo lectura');
+ const h=F.map((f,i)=>{const t=f.t||'text';let el;
+  if(t==='select'){el=`<select id="f${i}" class="select">${f.dep!=null||f.search?'':oh((f.r?[['','— Seleccione —']]:[]).concat(f.opts))}</select>`;if(f.search)el=`<input id="s${i}" class="input" style="margin-bottom:6px" placeholder="Buscar…" autocomplete="off">`+el;if(isNT(f))el+=`<input id="n${i}" class="input hidden" style="margin-top:6px" placeholder="Nombre del nuevo técnico">`}
+  else if(t==='textarea')el=`<textarea id="f${i}" class="textarea" rows="2"></textarea>`;
+  else el=`<input id="f${i}" class="input" type="${t}" value="${esc(f.val||'')}">`;
+  if(f.scan&&t!=='select'&&t!=='textarea')el=`<div style="display:flex;gap:8px">${el}<button type="button" class="icon-btn" style="flex:0 0 42px;height:42px" onclick="scanInto('f${i}')">📷</button></div>`;
+  return `<label class="field"><span>${f.l}${f.r?' *':''}</span>${el}</label>`}).join('');
+ modal(`<div class="sheet-head"><h3>${title}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>${msg?`<p style="font-size:13px;color:var(--text-2);margin:0 0 12px">${msg}</p>`:''}${h}<p id="err" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><div class="actions"><button class="btn ghost" onclick="closeM()">Cancelar</button><button class="btn primary" id="okb">${lab}</button></div>`);
+ F.forEach((f,i)=>{if(f.dep!=null||f.search){const u=()=>{const q=f.search?$('#s'+i).value.trim().toLowerCase():'';let o=f.dep!=null?f.opts($('#f'+f.dep).value):[['','— Seleccione —']].concat(f.opts);if(q)o=[o[0]].concat(o.slice(1).filter(x=>x[1].toLowerCase().includes(q)));$('#f'+i).innerHTML=oh(o);if(q&&o.length>1)$('#f'+i).value=o[1][0]};if(f.dep!=null)$('#f'+f.dep).onchange=u;if(f.search)$('#s'+i).oninput=u;u()}
+  if(isNT(f))$('#f'+i).onchange=()=>$('#n'+i).classList.toggle('hidden',$('#f'+i).value!=='__new')});
+ $('#okb').onclick=async()=>{const v=F.map((f,i)=>$('#f'+i).value.trim()),mi=F.findIndex((f,i)=>f.r&&!v[i]);
+  if(mi>=0)return $('#err').textContent='Complete: '+F[mi].l;
+  const nw=F.findIndex((f,i)=>isNT(f)&&v[i]==='__new');
+  if(nw>=0){const n=$('#n'+nw).value.trim();if(!n)return $('#err').textContent='Escriba el nombre del técnico';if(S.tech.some(t=>t.name.toLowerCase()===n.toLowerCase()))return $('#err').textContent='Ese técnico ya existe: selecciónelo en la lista';S.tech.push({id:uid(),name:n,tel:'',zone:'',status:'Activo'});v[nw]=S.tech[S.tech.length-1].id}
+  const e=await ok(v);if(e){if(nw>=0)S.tech.pop();return $('#err').textContent=e}closeM();commit()}
+}
+function app(){
+  if(fbAuth&&fbAuth.currentUser){
+    S.quick=false;S.logged=true;S.me=fbAuth.currentUser.uid;
+    S.users=(S.users||[]).filter(u=>u.id!=='local');
+  }
+  if(fbAuth&&!fbAuth.currentUser&&!S.quick){if(S.logged){S.logged=false;S.me=null}built=false;authView();hideSplash();return}
+  if(!fbAuth&&!S.quick&&!S.logged){built=false;authView();hideSplash();return}
+  if(!S.logged){built=false;authView();hideSplash();return}
+  if(!S.wh.find(w=>w.id===cw))cw=S.wh[0].id;
+  const u=meU();if(u&&u.scopeWh&&u.scopeWh!=='all')cw=u.scopeWh;
+  if(!built){shell();built=true}
+  renderMain();hideSplash();
+}
+function authView(){
+ const n=!S.users.length;
+ $('#root').innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(10,132,255,.16) 0%,var(--bg) 60%)"><div style="width:100%;max-width:360px"><div style="text-align:center;margin-bottom:22px"><div style="font-size:34px;font-weight:900;font-style:italic;letter-spacing:-.03em">GPS <span style="color:var(--brand)">ON</span></div><div style="font-size:10px;letter-spacing:.4em;color:var(--text-2);font-style:italic;font-weight:600">REAL TIME</div></div><div class="card" style="padding:20px"><h2 style="margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.02em">${n?'Crear cuenta':'Iniciar sesión'}</h2><label class="field"><span>Nombre completo</span><input id="a0" class="input" autocomplete="name"></label><label class="field"><span>Correo</span><input id="a1" type="email" class="input" autocomplete="email"></label><label class="field"><span>Contraseña</span><input id="a2" type="password" class="input" autocomplete="current-password"></label><p id="aerr" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><button class="btn primary block" onclick="doLogin()" style="margin-bottom:8px">${n?'Crear cuenta':'Entrar / Registrarse'}</button><button class="btn ghost block" onclick="S.quick=true;S.me=null;S.logged=true;S.users=[{id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'}];commit()" style="margin-bottom:8px">Entrar en modo rápido (local)</button><button class="btn ghost block" onclick="doInstall()">📲 Instalar como app</button></div><p style="font-size:11px;color:var(--text-3);text-align:center;margin-top:12px">Sincronización en tiempo real con Firebase · Proyecto gps-on-real-time-2090f</p></div></div>`;
+}
+async function doLogin(){
+  const name=document.getElementById('a0')?.value.trim()||'',
+        email=document.getElementById('a1').value.trim().toLowerCase(),
+        pass=document.getElementById('a2').value,
+        er=m=>document.getElementById('aerr').textContent=m;
+  if(!email||!pass)return er('Complete correo y contraseña');
+  if(pass.length<6)return er('La contraseña debe tener al menos 6 caracteres');
+  if(!fbAuth)return er('Firebase no cargó. Revise su conexión a internet.');
+  _pendingName=name;
+  try{
+    try{await fbAuth.signInWithEmailAndPassword(email,pass)}
+    catch(e){
+      if(e.code==='auth/user-not-found'||e.code==='auth/invalid-credential'){
+        await fbAuth.createUserWithEmailAndPassword(email,pass);
+      }else if(e.code==='auth/wrong-password'){
+        return er('Contraseña incorrecta');
+      }else throw e;
+    }
+  }catch(e){er(e.message||'Error de acceso')}
+}
+async function out(){
+ S.quick=false;S.logged=false;S.me=null;initDone=false;
+ stopRealtime();
+ try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+ if(fbAuth)await fbAuth.signOut();
+ tab='Panel';app();
+}
+if(fbAuth){
+  fbAuth.onAuthStateChanged(async user=>{
+    if(user){
+      S.quick=false;S.logged=true;S.me=user.uid;
+      S.users=(S.users||[]).filter(u=>u.id!=='local');
+      try{
+        const ref=fbDb.collection('users').doc(user.uid);
+        const snap=await ref.get();
+        const nm=_pendingName||user.displayName||(user.email?user.email.split('@')[0]:'Usuario');
+        if(_pendingName&&!user.displayName){try{await user.updateProfile({displayName:_pendingName})}catch(e){}}
+        _pendingName='';
+        let profile;
+        if(!snap.exists){
+          let isFirst=false;
+          try{const all=await fbDb.collection('users').limit(1).get();isFirst=all.empty}catch(_){}
+          profile={name:nm,email:user.email||'',role:isFirst?'Propietario':'Consulta',scopeWh:'all'};
+          await ref.set(profile);
+        }else{
+          profile=snap.data();
+        }
+        const entry={id:user.uid,...profile};
+        S.users=S.users.some(u=>u.id===user.uid)
+          ? S.users.map(u=>u.id===user.uid?entry:u)
+          : S.users.concat([entry]);
+        try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+      }catch(e){
+        console.warn('profile',e);
+        setStatus('err','Error perfil: '+(e.code||e.message),e.message||'');
+      }
+      stopRealtime();
+      await initCloud();
+      if(!built){shell();built=true}
+      app();
+    }else if(!S.quick){
+      stopRealtime();built=false;initDone=false;
+      authView();hideSplash();
+    }
+  });
+}else{
+  setStatus('err','Firebase no cargó (sin internet o CDN bloqueado)');
+  app();
+}
+function shell(){$('#root').innerHTML=`<header class="topbar"><div class="brand">GPS <span>ON</span></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" oninput="renderMain()" placeholder="Buscar…"></div><button class="icon-btn" onclick="scanInto('q')" title="Escanear">📷</button><button class="icon-btn" onclick="toggleTheme()" title="Tema" id="btnTheme">${themeIcon()}</button></header><div id="syncbar" class="syncbar warn"><span>🟡 Conectando…</span></div><main id="main"></main><nav class="tabbar" id="tabbar"></nav>`;setStatus(SYNC_STATUS.state,SYNC_STATUS.msg,SYNC_STATUS.extra)}
+function go(t){tab=t;const q=$('#q');if(q)q.value='';renderMain()}
+const tabGroup=t=>['Técnicos','Historial','Cuentas'].includes(t)?'Más':t;
+function renderMain(){
+ const q=($('#q')?.value||'').trim().toLowerCase();
+ const th=document.getElementById('btnTheme');if(th)th.innerHTML=themeIcon();
+ const tabs=[['Panel','panel'],['Almacén','box'],['Vehículos','car'],['Empresas','building'],['Más','more']];
+ const tb=$('#tabbar');if(tb)tb.innerHTML=tabs.map(([t,ic])=>`<button onclick="go('${t}')" class="${tabGroup(tab)===t&&!q?'on':''}">${ICO[ic]}<span>${t}</span></button>`).join('');
+ const views={Panel:dash,'Almacén':whV,'Vehículos':vehV,'Empresas':compV,'Más':moreV,'Técnicos':techV,Historial:histV,Cuentas:accV};
+ const m=$('#main');if(m)m.innerHTML='<div class="page">'+(q?searchV(q):(views[tab]||dash)())+'</div>';
+}
+const pill=s=>{const c=s.startsWith('Disp')||s==='Activa en GPS'||s==='Activo'?'g':s==='Instalado'||s.startsWith('Activo /')?'b':s.startsWith('Enviado')?'y':s==='Desinstalado'||s==='Inactivo'||s==='Perdido'?'m':'r';return `<span class="pill ${c}">${esc(s)}</span>`};
+const rowLog=l=>`<div class="row" style="cursor:default;align-items:flex-start"><div class="row-ic" style="font-size:14px">${l.type.startsWith('Instal')?'🔧':l.type.startsWith('Desinst')?'📤':l.type.startsWith('Cambio')?'🔄':l.type.startsWith('Enví')?'📦':l.type.startsWith('Fact')?'🧾':l.type.startsWith('Alta')?'✨':l.type.startsWith('Elimin')?'🗑':'•'}</div><div class="row-main"><div class="row-t" style="font-size:14px">${esc(l.type)}</div><div class="row-s" style="white-space:normal">${esc(l.date)}${l.veh?' · '+esc(l.veh):''}${l.imei?' · '+esc(l.imei):''}${l.tech?' · '+esc(l.tech):''}${l.notes?' · '+esc(l.notes):''}${l.by?' · por '+esc(l.by):''}</div></div></div>`;
+const rowLink=(t,s,ic,act)=>`<div class="row" onclick="${act}"><div class="row-ic">${ic}</div><div class="row-main"><div class="row-t">${t}</div>${s?`<div class="row-s">${s}</div>`:''}</div><div class="row-r chev">›</div></div>`;
+const secTitle=t=>`<div class="section-title">${t}</div>`;
+function statCard(v,l){return `<div class="stat"><div class="stat-v">${v}</div><div class="stat-l">${l}</div></div>`}
+function rowGps(g){return `<div class="row" onclick="gpsSheet('${g.id}')"><div class="row-ic">${g.status.startsWith('Disponible')?'📦':g.status==='Desinstalado'?'📥':'🛰'}</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)}${g.sim&&SM(g.sim)?' · SIM '+esc(SM(g.sim).num):' · sin SIM'}</div></div><div class="row-r">${pill(g.status)}</div></div>`}
+function rowSim(s){const g=S.gps.find(x=>x.sim===s.id);return `<div class="row" onclick="simSheet('${s.id}')"><div class="row-ic">📱</div><div class="row-main"><div class="row-t">${esc(s.num)}</div><div class="row-s">${esc(s.op)}${g?' · GPS '+esc(g.imei):''}${s.plan?' · '+esc(s.plan):''}</div></div><div class="row-r">${pill(s.status)}</div></div>`}
+function rowVeh(v){const g=v.gps&&G(v.gps),c=v.companyId&&S.companies.find(x=>x.id===v.companyId);return `<div class="row" onclick="vehSheet('${v.id}')"><div class="row-ic" style="font-weight:800;font-size:11px;color:var(--brand)">${esc(v.code.replace('VEH-',''))}</div><div class="row-main"><div class="row-t">${esc(v.placa)} · ${esc(v.marca)} ${esc(v.modelo)}</div><div class="row-s">${c?esc(c.name):esc(v.cliente||'—')}${g?' · GPS '+esc(g.imei):' · sin GPS'}</div></div><div class="row-r">${pill(v.status)}</div></div>`}
+function rowTech(t){const n=k=>S.log.filter(l=>l.tech===t.name&&l.type===k).length;return `<div class="row" onclick="techSheet('${t.id}')"><div class="row-ic">👷</div><div class="row-main"><div class="row-t">${esc(t.name)}</div><div class="row-s">${esc(t.tel||'—')}${t.zone?' · '+esc(t.zone):''} · ${n('Instalación')} instalaciones</div></div><div class="row-r">${pill(t.status)}</div></div>`}
+function rowCompany(c){const n=S.veh.filter(v=>v.companyId===c.id).length,inv=S.invoices.filter(i=>i.companyId===c.id).length;return `<div class="row" onclick="compDetail('${c.id}')"><div class="row-ic">🏢</div><div class="row-main"><div class="row-t">${esc(c.name)}</div><div class="row-s">${n} vehículo${n===1?'':'s'} · ${inv} factura${inv===1?'':'s'}${c.rnc?' · '+esc(c.rnc):''}</div></div><div class="row-r chev">›</div></div>`}
+function dash(){
+ const stock=S.gps.filter(isAv).length,vehA=S.veh.filter(v=>v.status==='Activo / Instalado').length,simA=S.sims.filter(s=>s.status==='Disponible').length,ship=S.ship.filter(s=>s.status==='En tránsito').length;
+ return `<div class="page-head"><h1>Panel</h1><p class="sub">${esc(meU()?meU().name:'Modo Rápido')} · ${role()} · <span onclick="diagModal()" style="text-decoration:underline;cursor:pointer">${SYNC_STATUS.state==='ok'?'Tiempo real':'Estado sync'}</span></p></div><div class="grid-2" style="margin-bottom:4px">${statCard(stock,'GPS disponibles')}${statCard(vehA,'Vehículos activos')}${statCard(simA,'SIMs disponibles')}${statCard(ship,'En tránsito')}</div>${alerts()}${secTitle('Acciones rápidas')}<div class="quick"><button class="btn primary" onclick="newVeh()">+ Vehículo</button><button class="btn" onclick="newGps()">+ GPS</button><button class="btn" onclick="newCompany()">+ Empresa</button><button class="btn" onclick="backup()">💾 Respaldo</button></div>${secTitle('Últimos movimientos')}<div class="card">${S.log.slice(-5).reverse().map(rowLog).join('')||'<div class="empty">Sin registros</div>'}</div>`;
+}
+function alerts(){
+ const A=[];
+ const sinSim=S.gps.filter(g=>isAv(g)&&!g.sim);if(sinSim.length)A.push({i:'📵',t:sinSim.length+' GPS disponibles sin SIM',a:`go('Almacén')`});
+ const sinGPS=S.veh.filter(v=>!v.gps);if(sinGPS.length)A.push({i:'🚗',t:sinGPS.length+' vehículos sin GPS',a:`go('Vehículos')`});
+ const oldShip=S.ship.filter(s=>s.status==='En tránsito'&&daysAgo(s.date)>3);if(oldShip.length)A.push({i:'📦',t:oldShip.length+' envíos en tránsito +3 días',a:`go('Almacén')`});
+ S.wh.forEach(w=>{const low=S.gps.filter(g=>g.wh===w.id&&isAv(g)).length;if(low<3)A.push({i:'⚠️',t:'Stock bajo en '+w.name,a:`cw='${w.id}';go('Almacén')`})});
+ const bd=daysAgo(S.lastBackup);if(bd>7)A.push({i:'💾',t:S.lastBackup?'Último respaldo hace '+bd+' días':'Sin respaldos registrados',a:`backup()`});
+ if(!A.length)return '';
+ return `${secTitle('Requiere atención')}<div class="card" style="margin-bottom:4px">${A.map(x=>`<div class="row" onclick="${x.a}"><div class="row-ic">${x.i}</div><div class="row-main"><div class="row-t" style="font-size:14px;font-weight:500">${esc(x.t)}</div></div><div class="row-r chev">›</div></div>`).join('')}</div>`;
+}
+function whV(){
+ const u=meU();if(u&&u.scopeWh&&u.scopeWh!=='all'&&S.wh.find(w=>w.id===u.scopeWh))cw=u.scopeWh;
+ const w=S.wh.find(x=>x.id===cw)||S.wh[0];
+ return `<div class="page-head"><h1>Almacén</h1><p class="sub">${esc(w.name)}</p></div><div class="seg" style="margin-bottom:10px">${S.wh.filter(x=>!u||!u.scopeWh||u.scopeWh==='all'||x.id===u.scopeWh).map(x=>`<button class="${x.id===cw?'on':''}" onclick="cw='${x.id}';whF='';renderMain()">${esc(x.name)}</button>`).join('')}</div><div class="seg" style="margin-bottom:14px"><button class="${whMode==='gps'?'on':''}" onclick="whMode='gps';renderMain()">GPS</button><button class="${whMode==='sim'?'on':''}" onclick="whMode='sim';renderMain()">SIMs</button></div>${whMode==='gps'?gpsWhHTML(w):simWhHTML(w)}`;
+}
+function gpsWhHTML(w){
+ const all=S.gps.filter(g=>g.wh===w.id&&g.status!=='Instalado'&&g.status!=='Enviado a Santo Domingo');
+ const avail=all.filter(isAv),des=all.filter(g=>g.status==='Desinstalado'),oth=all.filter(g=>!isAv(g)&&g.status!=='Desinstalado');
+ const tr=S.ship.filter(s=>s.status==='En tránsito'&&s.from===w.id),d=isDFC(w);
+ return `<div class="grid-3" style="margin-bottom:10px">${statCard(avail.length,'Disponibles')}${statCard(des.length,'Desinstalados')}${statCard(oth.length,'Revisión')}</div><div class="quick" style="margin-bottom:6px"><button class="btn primary" onclick="invMenu('${w.id}')">🖨 Inventario</button>${d?`<button class="btn" onclick="sendSD()">📦 Enviar SD</button>`:`<button class="btn" onclick="newWh()">+ Almacén</button>`}</div>${d?`<p style="font-size:12px;color:var(--text-2);margin:6px 2px 0">Marca los GPS disponibles y envía a Santo Domingo.</p>`:''}<div class="chips" style="margin-top:8px"><button class="chip ${!whF?'on':''}" onclick="whF='';renderMain()">Todos</button>${ORD.map(s=>`<button class="chip ${whF===s?'on':''}" onclick="whF='${s}';renderMain()">${s.replace('Disponible (','').replace(')','').replace('En Revisión / ','')}</button>`).join('')}</div>${secTitle('Disponibles y en revisión')}${(avail.concat(oth).filter(g=>!whF||g.status===whF).length)?`<div class="card">${avail.concat(oth).filter(g=>!whF||g.status===whF).map(g=>d&&isAv(g)?rowGpsSel(g):rowGps(g)).join('')}</div>`:'<div class="empty">Sin dispositivos</div>'}${des.length?`${secTitle('Desinstalados')}<div class="card">${des.map(rowGps).join('')}</div>`:''}${tr.length?`${secTitle('En tránsito a Santo Domingo')}<div class="card">${tr.map(s=>{const g=G(s.gps);return `<div class="row" onclick="shipSheet('${s.id}')"><div class="row-ic">📦</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)} · ${esc(s.date)} · ${esc(s.carrier)} · ${esc(s.note)}</div></div><div class="row-r chev">›</div></div>`}).join('')}</div>`:''}`;
+}
+function toggleSel(id,ck){if(ck)sel.add(id);else sel.delete(id)}
+function rowGpsSel(g){return `<div class="row" onclick="gpsSheet('${g.id}')"><input type="checkbox" style="width:18px;height:18px;accent-color:var(--accent)" onclick="event.stopPropagation();toggleSel('${g.id}',this.checked)" ${sel.has(g.id)?'checked':''}><div class="row-ic">📦</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)}${g.sim&&SM(g.sim)?' · SIM '+esc(SM(g.sim).num):' · sin SIM'}</div></div><div class="row-r">${pill(g.status)}</div></div>`}
+function simWhHTML(w){
+ const gpsIds=new Set(S.gps.filter(g=>g.wh===w.id).map(g=>g.id));
+ const list=S.sims.filter(s=>{const g=S.gps.find(x=>x.sim===s.id);if(g)return gpsIds.has(g.id);return s.status==='Disponible'||s.status==='Suspendida'});
+ return `<div class="quick" style="margin-bottom:10px"><button class="btn primary" onclick="newSim()">+ Nueva SIM</button><button class="btn" onclick="go('Panel')">Volver</button></div>${secTitle(`SIMs del almacén (${list.length})`)}${list.length?`<div class="card">${list.map(rowSim).join('')}</div>`:'<div class="empty">Sin SIMs</div>'}`;
+}
+function vehV(){return `<div class="page-head"><h1>Vehículos</h1><p class="sub">${S.veh.length} registrados</p></div><div class="quick" style="margin-bottom:10px"><button class="btn primary" onclick="newVeh()">+ Nuevo vehículo</button><button class="btn" onclick="go('Empresas')">Empresas</button></div>${S.veh.length?`<div class="card">${S.veh.map(rowVeh).join('')}</div>`:'<div class="empty">Sin vehículos registrados</div>'}`}
+function compV(){return `<div class="page-head"><h1>Empresas</h1><p class="sub">${S.companies.length} empresa${S.companies.length===1?'':'s'} · ${S.invoices.length} factura${S.invoices.length===1?'':'s'}</p></div><div class="quick" style="margin-bottom:10px"><button class="btn primary" onclick="newCompany()">+ Nueva empresa</button><button class="btn" onclick="go('Vehículos')">Vehículos</button></div>${S.companies.length?`<div class="card">${S.companies.map(rowCompany).join('')}</div>`:'<div class="empty">Crea una empresa para agrupar vehículos, generar inventarios y emitir facturas.</div>'}`}
+function moreV(){
+ return `<div class="page-head"><h1>Más</h1><p class="sub">${esc(meU()?meU().name:'Modo Rápido')} · ${role()}</p></div>${secTitle('Gestión')}<div class="card" style="margin-bottom:10px">${rowLink('Técnicos',S.tech.length+' registrados','👷',"go('Técnicos')")}${rowLink('Historial',S.log.length+' movimientos','🕘',"go('Historial')")}${can('acc')?rowLink('Cuentas',S.users.length+' usuarios','👤',"go('Cuentas')"):''}</div>${secTitle('Datos')}<div class="card" style="margin-bottom:10px">${rowLink('Respaldo y exportación','Excel · PDF · JSON','💾','backup()')}${can('owner')?rowLink('Cargar datos de prueba','Solo propietario','🧪','demo()'):''}</div>${secTitle('Sistema')}<div class="card" style="margin-bottom:10px">${rowLink('Estado de conexión','Firebase · Firestore','📡','diagModal()')}${rowLink('Tema',themeIcon()+' '+(document.documentElement.getAttribute('data-theme')==='light'?'Claro':'Oscuro'),'🎨','toggleTheme()')}${rowLink('Instalar como app','PWA / APK','📲','doInstall()')}${rowLink('Cerrar sesión','','🚪','out()')}</div>`;
+}
+function backHead(t,s){return `<div class="page-head"><button class="btn ghost sm" onclick="go('Más')" style="margin-bottom:10px">‹ Más</button><h1>${t}</h1><p class="sub">${s}</p></div>`}
+function techV(){return `${backHead('Técnicos',S.tech.length+' registrados')}<div class="quick" style="margin-bottom:10px"><button class="btn primary" onclick="newTech()">+ Nuevo técnico</button><button class="btn" onclick="go('Más')">Volver</button></div>${S.tech.length?`<div class="card">${S.tech.map(rowTech).join('')}</div>`:'<div class="empty">Sin técnicos</div>'}`}
+function histV(){
+ const types=[...new Set(S.log.map(l=>l.type))].sort(),techs=[...new Set(S.log.map(l=>l.tech).filter(Boolean))].sort();
+ return `${backHead('Historial',histFilt().length+' de '+S.log.length+' registros')}<div class="card" style="padding:12px;margin-bottom:10px"><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><label class="field" style="margin:0"><span>Desde</span><input type="date" class="input" value="${histF.from}" onchange="histF.from=this.value;renderMain()"></label><label class="field" style="margin:0"><span>Hasta</span><input type="date" class="input" value="${histF.to}" onchange="histF.to=this.value;renderMain()"></label><label class="field" style="margin:0"><span>Tipo</span><select class="select" onchange="histF.type=this.value;renderMain()"><option value="">Todos</option>${types.map(t=>`<option ${histF.type===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label><label class="field" style="margin:0"><span>Técnico</span><select class="select" onchange="histF.tech=this.value;renderMain()"><option value="">Todos</option>${techs.map(t=>`<option ${histF.tech===t?'selected':''}>${esc(t)}</option>`).join('')}</select></label></div><label class="field" style="margin:8px 0 0"><span>Buscar</span><input class="input" placeholder="texto libre" value="${esc(histF.q)}" oninput="histF.q=this.value;document.getElementById('histList').innerHTML=histListHTML()"></label><div class="actions" style="margin-top:10px"><button class="btn ghost full" onclick="exportHist()">Exportar Excel</button></div></div><div id="histList">${histListHTML()}</div>`;
+}
+function histFilt(){
+ let L=S.log.slice().reverse();
+ if(histF.from)L=L.filter(l=>l.date>=histF.from);
+ if(histF.to)L=L.filter(l=>l.date<=histF.to);
+ if(histF.type)L=L.filter(l=>l.type===histF.type);
+ if(histF.tech)L=L.filter(l=>l.tech===histF.tech);
+ if(histF.q){const q=histF.q.toLowerCase();L=L.filter(l=>[l.veh,l.imei,l.tech,l.reason,l.notes,l.by].some(x=>String(x||'').toLowerCase().includes(q)))}
+ return L;
+}
+function histListHTML(){const L=histFilt();return L.length?`<div class="card">${L.map(rowLog).join('')}</div>`:'<div class="empty">Sin registros</div>'}
+function exportHist(){
+ const L=histFilt();if(!L.length)return toast('No hay registros');
+ const wb=XLSX.utils.book_new(),ws=XLSX.utils.json_to_sheet(L.map(l=>({Fecha:l.date,'Operación':l.type,'Vehículo':l.veh||'',IMEI:l.imei||'','Técnico / Responsable':l.tech||'',Motivo:l.reason||'',Notas:l.notes||'','Registrado por':l.by||''})));
+ ws['!cols']=[{wch:12},{wch:20},{wch:12},{wch:18},{wch:20},{wch:25},{wch:35},{wch:18}];
+ XLSX.utils.book_append_sheet(wb,ws,'Historial');
+ saveFile('historial-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+}
+function accV(){
+ if(!can('acc'))return '<div class="empty">Sin permiso</div>';
+ const mr=RK[role()],lo=u=>RK[u.role]<mr;
+ return `${backHead('Cuentas',S.users.length+' usuarios')}<div class="quick" style="margin-bottom:10px"><button class="btn primary" onclick="newAcc()">+ Nueva cuenta</button><button class="btn" onclick="go('Más')">Volver</button></div>${secTitle('Roles')}<div class="card" style="padding:12px;margin-bottom:10px;font-size:12.5px;color:var(--text-2)">${Object.entries(ROLES).map(([r,d])=>`<div style="padding:3px 0"><b style="color:var(--text)">${r}:</b> ${d}</div>`).join('')}</div>${secTitle('Usuarios')}<div class="card">${S.users.map(u=>`<div class="row" style="cursor:default"><div class="row-ic">👤</div><div class="row-main"><div class="row-t">${esc(u.name)}</div><div class="row-s">${esc(u.email)}${u.scopeWh&&u.scopeWh!=='all'?' · Almacén: '+esc(wn(u.scopeWh)):''}</div></div><div class="row-r"><span class="pill y">${esc(u.role)}</span></div></div><div style="display:flex;gap:6px;padding:0 14px 12px;flex-wrap:wrap">${lo(u)?`<button class="btn sm" onclick="accRole('${u.id}')">Cambiar rol</button>`:''}${lo(u)?`<button class="btn sm" onclick="accWh('${u.id}')">Almacén</button>`:''}${u.id===S.me?`<button class="btn sm" onclick="accPw('${u.id}')">Mi contraseña</button>`:''}${lo(u)?`<button class="btn sm danger" onclick="accDel('${u.id}')">Eliminar</button>`:''}</div>`).join('')}</div>`;
+}
+function searchV(q){
+ const m=(...a)=>a.some(x=>String(x||'').toLowerCase().includes(q));
+ const cs=S.companies.filter(c=>m(c.name,c.rnc));
+ const vs=S.veh.filter(v=>m(v.placa,v.vin,v.code,v.cliente,v.marca,v.modelo)||(v.gps&&G(v.gps)&&m(G(v.gps).imei)));
+ const gs=S.gps.filter(g=>m(g.imei,g.model)||(g.sim&&SM(g.sim)&&m(SM(g.sim).num)));
+ const ss=S.sims.filter(s=>m(s.num,s.iccid));
+ const ls=S.log.filter(l=>m(l.tech,l.imei,l.veh,l.by,l.type)).reverse().slice(0,20);
+ const sec=(t,rows)=>rows.length?`${secTitle(t+' ('+rows.length+')')}<div class="card">${rows.join('')}</div>`:'';
+ let html=`<div class="page-head"><h1>Resultados</h1><p class="sub">"${esc(q)}"</p></div>`;
+ html+=sec('Empresas',cs.map(rowCompany))+sec('Vehículos',vs.map(rowVeh))+sec('GPS',gs.map(rowGps))+sec('SIMs',ss.map(rowSim))+sec('Movimientos',ls.map(rowLog));
+ if(!cs.length&&!vs.length&&!gs.length&&!ss.length&&!ls.length)html+='<div class="empty">Sin resultados</div>';
+ return html;
+}
+
+/* ---------- Hojas / detalle ---------- */
+function gpsSheet(id){
+ const g=G(id);if(!g)return;
+ const mv=g.status!=='Instalado'&&g.status!=='Enviado a Santo Domingo';
+ modal(`<div class="sheet-head"><h3 class="mono" style="font-size:17px">${esc(g.imei)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Modelo</span><b>${esc(g.model)}</b></div><div><span>Almacén</span><b>${esc(wn(g.wh))}</b></div><div><span>Estado</span>${pill(g.status)}</div><div><span>SIM</span><b>${g.sim&&SM(g.sim)?esc(SM(g.sim).num):'—'}</b></div></div><div class="actions">${mv?(g.sim?`<button class="btn" onclick="unSim('${g.id}')">Quitar SIM</button>`:`<button class="btn primary" onclick="asSim('${g.id}')">Asignar SIM</button>`):''}${isAv(g)||g.status==='Desinstalado'?`<button class="btn" onclick="trf('${g.id}')">Transferir</button>`:''}${mv?`<button class="btn" onclick="stF('${g.id}')">Cambiar estado</button>`:''}<button class="btn" onclick="hist('g','${g.id}')">Historial</button>${mv?`<button class="btn danger full" onclick="delGps('${g.id}')">Eliminar GPS</button>`:''}</div>`);
+}
+function simSheet(id){
+ const s=SM(id);if(!s)return;const g=S.gps.find(x=>x.sim===s.id);
+ modal(`<div class="sheet-head"><h3>${esc(s.num)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Operadora</span><b>${esc(s.op)}</b></div><div><span>ICCID</span><b class="mono" style="font-size:12px">${esc(s.iccid)}</b></div>${s.plan?`<div><span>Plan</span><b>${esc(s.plan)}</b></div>`:''}<div><span>Estado</span>${pill(s.status)}</div><div><span>GPS</span><b class="mono">${g?esc(g.imei):'—'}</b></div></div><div class="actions">${s.status==='Activa en GPS'?`<button class="btn ghost full" onclick="closeM()">Cerrar</button>`:`<button class="btn danger full" onclick="delSim('${s.id}')">Eliminar SIM</button>`}</div>`);
+}
+function vehSheet(id){
+ const v=V(id);if(!v)return;const g=v.gps&&G(v.gps),c=v.companyId&&S.companies.find(x=>x.id===v.companyId),s=g&&g.sim&&SM(g.sim);
+ modal(`<div class="sheet-head"><h3>${esc(v.code)} · ${esc(v.placa)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Vehículo</span><b>${esc(v.marca)} ${esc(v.modelo)} ${esc(v.anio||'')}</b></div>${c?`<div><span>Empresa</span><b>${esc(c.name)}</b></div>`:`<div><span>Cliente</span><b>${esc(v.cliente||'—')}</b></div>`}<div><span>VIN</span><b class="mono" style="font-size:12px">${esc(v.vin)}</b></div><div><span>Estado</span>${pill(v.status)}</div>${g?`<div><span>GPS</span><b class="mono">${esc(g.imei)}</b></div>`:''}${g?`<div><span>SIM</span><b>${s?esc(s.num):'—'}</b></div>`:''}</div><div class="actions">${g?`<button class="btn" onclick="closeM();swap('${v.id}')">Cambiar GPS</button><button class="btn" onclick="closeM();unin('${v.id}')">Desinstalar</button>`:`<button class="btn primary full" onclick="closeM();inst('${v.id}')">Instalar GPS</button>`}<button class="btn ghost" onclick="closeM();hist('v','${v.id}')">Historial</button><button class="btn danger" onclick="closeM();delVeh('${v.id}')">Eliminar</button></div>`);
+}
+function techSheet(id){
+ const t=S.tech.find(x=>x.id===id);if(!t)return;const n=k=>S.log.filter(l=>l.tech===t.name&&l.type===k).length;
+ modal(`<div class="sheet-head"><h3>${esc(t.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Teléfono</span><b>${esc(t.tel||'—')}</b></div><div><span>Zona</span><b>${esc(t.zone||'—')}</b></div><div><span>Estado</span>${pill(t.status)}</div><div><span>Instalaciones</span><b>${n('Instalación')}</b></div><div><span>Cambios</span><b>${n('Cambio de GPS')}</b></div><div><span>Desinstalaciones</span><b>${n('Desinstalación')}</b></div></div><div class="actions"><button class="btn" onclick="closeM();tgT('${t.id}')">${t.status==='Activo'?'Marcar Inactivo':'Marcar Activo'}</button><button class="btn" onclick="closeM();techReport('${t.id}')">Ver movimientos</button></div>`);
+}
+function shipSheet(id){
+ const s=S.ship.find(x=>x.id===id);if(!s)return;const g=G(s.gps);
+ modal(`<div class="sheet-head"><h3>Envío a Santo Domingo</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>GPS</span><b class="mono">${esc(g.imei)}</b></div><div><span>Modelo</span><b>${esc(g.model)}</b></div><div><span>Fecha</span><b>${esc(s.date)}</b></div><div><span>Mensajero</span><b>${esc(s.carrier)}</b></div><div><span>Guía / Nota</span><b>${esc(s.note)}</b></div><div><span>Origen</span><b>${esc(wn(s.from))}</b></div><div><span>Estado</span>${pill(s.status)}</div></div><div class="actions"><button class="btn primary" onclick="closeM();recv('${s.id}')">✅ Confirmar recepción</button><button class="btn" onclick="closeM();ret('${s.id}')">↩️ Devolver al origen</button><button class="btn ghost full" onclick="closeM()">Cerrar</button></div>`);
+}
+function hist(k,id){
+ const x=k==='g'?G(id):V(id);if(!x)return;
+ const L=S.log.filter(l=>k==='g'?(l.imei||'').includes(x.imei):l.veh===x.code).reverse();
+ let ctx='';
+ if(k==='v'){const g=x.gps&&G(x.gps);ctx=`<div class="kv"><div><span>Cliente</span><b>${esc(x.cliente||'—')}</b></div><div><span>Placa</span><b>${esc(x.placa)}</b></div><div><span>VIN</span><b class="mono" style="font-size:12px">${esc(x.vin)}</b></div><div><span>Estado</span>${pill(x.status)}</div>${g?`<div><span>GPS</span><b class="mono">${esc(g.imei)}</b></div>`:''}</div>`}
+ else{ctx=`<div class="kv"><div><span>Modelo</span><b>${esc(x.model)}</b></div><div><span>Almacén</span><b>${esc(wn(x.wh))}</b></div><div><span>Estado</span>${pill(x.status)}</div></div>`}
+ modal(`<div class="sheet-head"><h3>Historial</h3><button class="icon-btn" onclick="closeM()">✕</button></div>${ctx}<div class="card">${L.map(rowLog).join('')||'<div class="empty">Sin registros</div>'}</div>`);
+}
+function techReport(id){const t=S.tech.find(x=>x.id===id);if(!t)return;const L=S.log.filter(l=>l.tech===t.name).reverse();modal(`<div class="sheet-head"><h3>${esc(t.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><p style="font-size:13px;color:var(--text-2);margin:0 0 10px">${L.length} movimientos</p><div class="card">${L.map(rowLog).join('')||'<div class="empty">Sin registros</div>'}</div>`)}
+
+/* ---------- Altas ---------- */
+function newWh(){form('Nuevo almacén',[{l:'Nombre',r:1}],v=>{if(S.wh.some(w=>w.name.toLowerCase()===v[0].toLowerCase()))return 'Ya existe ese almacén';S.wh.push({id:uid(),name:v[0]})})}
+function newGps(){form('Nuevo GPS',[{l:'IMEI (o escanea)',r:1,scan:1},{l:'Modelo',r:1},{l:'Almacén',t:'select',r:1,opts:WO()},{l:'Estado',t:'select',opts:[['Disponible (Nuevo)','Disponible (Nuevo)'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['Desinstalado','Desinstalado']]},{l:'Observaciones',t:'textarea'}],v=>{if(S.gps.some(g=>g.imei===v[0]))return 'Ya existe un GPS con ese IMEI';S.gps.push({id:uid(),imei:v[0],model:v[1],wh:v[2],status:v[3],sim:null,notes:v[4]});addLog('Alta GPS','',v[0],'','',wn(v[2]))})}
+function newSim(){form('Nueva SIM',[{l:'Número telefónico',r:1},{l:'ICCID / Serial',r:1,scan:1},{l:'Operadora',t:'select',opts:['Claro','Altice','Viva','Otra'].map(x=>[x,x])},{l:'Plan / Notas'},{l:'Estado',t:'select',opts:['Disponible','Suspendida'].map(x=>[x,x])}],v=>{if(S.sims.some(s=>s.iccid===v[1]))return 'Ya existe una SIM con ese ICCID';S.sims.push({id:uid(),num:v[0],iccid:v[1],op:v[2],plan:v[3],status:v[4]})})}
+function newTech(){form('Nuevo técnico',[{l:'Nombre completo',r:1},{l:'Teléfono',t:'tel'},{l:'Zona'}],v=>{S.tech.push({id:uid(),name:v[0],tel:v[1],zone:v[2],status:'Activo'})})}
+function tgT(id){if(!can('write'))return;const t=S.tech.find(x=>x.id===id);t.status=t.status==='Activo'?'Inactivo':'Activo';commit()}
+function newVeh(){form('Nuevo vehículo',[{l:'Empresa (opcional)',t:'select',opts:[['','— Sin empresa —']].concat(S.companies.map(c=>[c.id,c.name]))},{l:'Marca',r:1},{l:'Modelo',r:1},{l:'Año',t:'number'},{l:'Color'},{l:'Placa',r:1},{l:'Chasis / VIN',r:1,scan:1},{l:'Tipo',t:'select',opts:['Carro','Yipeta','Furgoneta','Motor','Camión','Maquinaria'].map(x=>[x,x])},{l:'Ubicación / Relay'},{l:'Cliente (si no hay empresa)'},{l:'Teléfono',t:'tel'},{l:'Cédula / RNC'}],v=>{
+ const l=x=>x.toLowerCase();
+ if(S.veh.some(o=>l(o.placa)===l(v[5])))return 'Esa placa ya está registrada';
+ if(S.veh.some(o=>l(o.vin)===l(v[6])))return 'Ese chasis ya está registrado';
+ const company=v[0]?S.companies.find(c=>c.id===v[0]):null,cliente=v[9]||(company?company.name:'');
+ if(!company&&!cliente.trim())return 'Indica una empresa o un cliente';
+ const tel=v[10]||(company?company.tel:''),doc=v[11]||(company?company.rnc:''),code='VEH-'+String(++S.seq).padStart(3,'0');
+ S.veh.push({id:uid(),code,marca:v[1],modelo:v[2],anio:v[3],color:v[4],placa:v[5],vin:v[6],tipo:v[7],loc:v[8],cliente,tel,doc,status:'Desinstalado',gps:null,companyId:v[0]||null});
+ addLog('Alta vehículo',code,'','','','Cliente: '+cliente);
+})}
+function newCompany(){form('Nueva empresa',[{l:'Nombre o razón social',r:1},{l:'RNC / Cédula'},{l:'Teléfono',t:'tel'},{l:'Correo',t:'email'},{l:'Dirección',t:'textarea'}],v=>{if(!v[0].trim())return 'Nombre requerido';S.companies.push({id:uid(),name:v[0].trim(),rnc:v[1],tel:v[2],email:v[3],address:v[4]});addLog('Alta empresa','','','','',v[0])},'Crear empresa')}
+function editCompany(id){const c=S.companies.find(x=>x.id===id);if(!c)return;form('Editar empresa',[{l:'Nombre',r:1,val:c.name},{l:'RNC / Cédula',val:c.rnc||''},{l:'Teléfono',t:'tel',val:c.tel||''},{l:'Correo',t:'email',val:c.email||''},{l:'Dirección',t:'textarea',val:c.address||''}],v=>{c.name=v[0].trim();c.rnc=v[1];c.tel=v[2];c.email=v[3];c.address=v[4];addLog('Edición empresa','','','','',c.name)},'Guardar')}
+function deleteCompany(id){if(!can('del'))return toast('Sin permiso');const c=S.companies.find(x=>x.id===id);if(!c)return;form('Eliminar empresa',[],()=>{S.companies=S.companies.filter(x=>x.id!==id);S.veh.forEach(v=>{if(v.companyId===id)v.companyId=null});S.invoices=S.invoices.filter(i=>i.companyId!==id);addLog('Eliminación empresa','','','','',c.name)},'Eliminar','Se eliminará "'+esc(c.name)+'" y sus facturas. Los vehículos quedan sin empresa.')}
+
+/* ---------- Detalle empresa + inventario + facturación ---------- */
+function compDetail(id){
+ const c=S.companies.find(x=>x.id===id);if(!c)return;
+ const vs=S.veh.filter(v=>v.companyId===id),invs=S.invoices.filter(i=>i.companyId===id).sort((a,b)=>b.date.localeCompare(a.date));
+ modal(`<div class="sheet-head"><h3>${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv">${c.rnc?`<div><span>RNC / Cédula</span><b>${esc(c.rnc)}</b></div>`:''}${c.tel?`<div><span>Teléfono</span><b>${esc(c.tel)}</b></div>`:''}${c.email?`<div><span>Correo</span><b>${esc(c.email)}</b></div>`:''}${c.address?`<div><span>Dirección</span><b style="text-align:right">${esc(c.address)}</b></div>`:''}</div>${secTitle('Vehículos ('+vs.length+')')}<div class="card" style="margin-bottom:12px">${vs.length?vs.map(v=>`<div class="row" onclick="closeM();vehSheet('${v.id}')"><div class="row-main"><div class="row-t">${esc(v.code)} · ${esc(v.placa)}</div><div class="row-s">${esc(v.marca)} ${esc(v.modelo)} · ${v.gps&&G(v.gps)?'GPS '+esc(G(v.gps).imei):'sin GPS'}</div></div><div class="row-r chev">›</div></div>`).join(''):'<div class="empty">Sin vehículos</div>'}</div><div class="actions" style="margin-bottom:12px"><button class="btn primary" onclick="closeM();invoiceModal('${id}')">🧾 Nueva factura</button><button class="btn" onclick="closeM();companyInventoryMenu('${id}')">📦 Inventario</button><button class="btn ghost full" onclick="closeM();editCompany('${id}')">Editar empresa</button><button class="btn danger full" onclick="closeM();deleteCompany('${id}')">Eliminar empresa</button></div>${secTitle('Facturas ('+invs.length+')')}<div class="card" style="margin-bottom:12px">${invs.length?invs.map(i=>`<div class="row" onclick="closeM();invoiceView('${i.id}')"><div class="row-ic">🧾</div><div class="row-main"><div class="row-t">#${esc(i.number)}</div><div class="row-s">${esc(i.date)} · ${esc(i.status)}</div></div><div class="row-r"><b>$${Number(i.total||0).toFixed(2)}</b></div></div>`).join(''):'<div class="empty">Sin facturas</div>'}</div>`);
+}
+function companyInventoryMenu(companyId){
+ const c=S.companies.find(x=>x.id===companyId)||{name:'Empresa'};
+ modal(`<div class="sheet-head"><h3>Inventario · ${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="actions"><button class="btn primary" onclick="closeM();invPrintCompany('${companyId}')">🖨 Imprimir / PDF</button><button class="btn" onclick="closeM();invExcelCompany('${companyId}')">📊 Excel</button><button class="btn ghost full" onclick="closeM()">Cerrar</button></div>`);
+}
+function invPrintCompany(companyId){
+ const c=S.companies.find(x=>x.id===companyId)||{name:'Empresa'};
+ const vs=S.veh.filter(v=>v.companyId===companyId);
+ const rows=vs.map(v=>{const g=v.gps&&G(v.gps),s=g&&g.sim&&SM(g.sim);return `<tr><td>${esc(v.code)}</td><td>${esc(v.placa)}</td><td>${esc(v.marca)} ${esc(v.modelo)}</td><td>${g?esc(g.imei):'—'}</td><td>${s?esc(s.num):'—'}</td><td>${esc(v.status)}</td></tr>`}).join('');
+ $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Inventario · ${esc(c.name)}</h2><p>Fecha: ${esc(today())} · Vehículos: ${vs.length}</p><table><thead><tr><th>Código</th><th>Placa</th><th>Vehículo</th><th>IMEI</th><th>SIM</th><th>Estado</th></tr></thead><tbody>${rows}</tbody></table>`;
+ setTimeout(()=>window.print(),120);
+}
+function invExcelCompany(companyId){
+ const c=S.companies.find(x=>x.id===companyId)||{name:'Empresa'};
+ const vs=S.veh.filter(v=>v.companyId===companyId);
+ if(!vs.length)return toast('Sin vehículos');
+ const wb=XLSX.utils.book_new(),ws=XLSX.utils.json_to_sheet(vs.map(v=>{const g=v.gps&&G(v.gps),s=g&&g.sim&&SM(g.sim);return {Codigo:v.code,Placa:v.placa,Marca:v.marca,Modelo:v.modelo,IMEI:g?g.imei:'',SIM:s?s.num:'',Estado:v.status}}));
+ XLSX.utils.book_append_sheet(wb,ws,'Inventario');
+ saveFile('inventario-'+c.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+}
+
+/* ---------- Inventario por almacén ---------- */
+function invMenu(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  modal(`<div class="sheet-head"><h3>Inventario · ${esc(w.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <div class="actions">
+      <button class="btn primary" onclick="closeM();invPrint('${whId}')">🖨 Imprimir / PDF</button>
+      <button class="btn" onclick="closeM();invExcel('${whId}')">📊 Excel</button>
+      <button class="btn ghost full" onclick="closeM()">Cerrar</button>
+    </div>`);
+}
+function invPrint(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  const gs=S.gps.filter(g=>g.wh===whId);
+  const rows=gs.map(g=>{const s=g.sim&&SM(g.sim);return `<tr><td>${esc(g.imei)}</td><td>${esc(g.model)}</td><td>${esc(g.status)}</td><td>${s?esc(s.num):'—'}</td><td>${esc(g.notes||'')}</td></tr>`}).join('');
+  $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Inventario · ${esc(w.name)}</h2><p>Fecha: ${esc(today())} · Equipos: ${gs.length}</p><table><thead><tr><th>IMEI</th><th>Modelo</th><th>Estado</th><th>SIM</th><th>Notas</th></tr></thead><tbody>${rows}</tbody></table>`;
+  setTimeout(()=>window.print(),120);
+}
+function invExcel(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  const gs=S.gps.filter(g=>g.wh===whId);
+  if(!gs.length)return toast('Sin equipos');
+  const wb=XLSX.utils.book_new(),
+    ws=XLSX.utils.json_to_sheet(gs.map(g=>{const s=g.sim&&SM(g.sim);return {IMEI:g.imei,Modelo:g.model,Estado:g.status,SIM:s?s.num:'',ICCID:s?s.iccid:'',Notas:g.notes||''}}));
+  XLSX.utils.book_append_sheet(wb,ws,'Inventario');
+  saveFile('inventario-'+w.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+}
+
+/* ---------- Facturación ---------- */
+function invoiceModal(companyId){
+  const c=S.companies.find(x=>x.id===companyId);
+  if(!c)return toast('Empresa no encontrada');
+  const nextNum='F-'+String((S.seqInv||0)+1).padStart(4,'0');
+  window._invCompany=companyId;
+  window._invNum=nextNum;
+  window._invDraft={items:[{desc:'Servicio GPS mensual',qty:1,price:0}]};
+  invoiceRender();
+}
+function invoiceRender(){
+  const c=S.companies.find(x=>x.id===window._invCompany)||{name:''};
+  const items=window._invDraft.items;
+  const total=items.reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+  const rows=items.map((it,idx)=>`
+    <div style="display:grid;grid-template-columns:1fr 60px 90px 30px;gap:6px;margin-bottom:6px">
+      <input class="input" value="${esc(it.desc)}" oninput="invDraftSet(${idx},'desc',this.value)" placeholder="Descripción">
+      <input class="input" type="number" min="0" value="${esc(it.qty)}" oninput="invDraftSet(${idx},'qty',this.value)" placeholder="Cant">
+      <input class="input" type="number" min="0" step="0.01" value="${esc(it.price)}" oninput="invDraftSet(${idx},'price',this.value)" placeholder="Precio">
+      <button class="icon-btn" onclick="invDraftDel(${idx})">✕</button>
+    </div>`).join('');
+  modal(`<div class="sheet-head"><h3>Nueva factura · ${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <label class="field"><span>Número</span><input id="invNum" class="input" value="${esc(window._invNum)}" oninput="window._invNum=this.value"></label>
+    <label class="field"><span>Fecha</span><input id="invDate" type="date" class="input" value="${today()}"></label>
+    ${rows}
+    <button class="btn sm" onclick="invDraftAdd()" style="margin-bottom:10px">+ Agregar línea</button>
+    <div style="text-align:right;font-weight:700;margin-bottom:10px">Total: $${total.toFixed(2)}</div>
+    <label class="field"><span>Notas</span><textarea id="invNotes" class="textarea" rows="2"></textarea></label>
+    <div class="actions">
+      <button class="btn ghost" onclick="closeM()">Cancelar</button>
+      <button class="btn primary" onclick="invoiceSave()">Guardar factura</button>
+    </div>`);
+}
+function invDraftSet(idx,key,val){window._invDraft.items[idx][key]=(key==='desc')?val:Number(val)||0;invoiceRender()}
+function invDraftAdd(){window._invDraft.items.push({desc:'',qty:1,price:0});invoiceRender()}
+function invDraftDel(idx){window._invDraft.items.splice(idx,1);if(!window._invDraft.items.length)window._invDraft.items.push({desc:'',qty:1,price:0});invoiceRender()}
+function invoiceSave(){
+  const num=(document.getElementById('invNum').value||'').trim();
+  const date=document.getElementById('invDate').value||today();
+  const notes=(document.getElementById('invNotes').value||'').trim();
+  if(!num)return toast('Número requerido');
+  if(S.invoices.some(i=>i.number===num))return toast('Ese número ya existe');
+  const items=window._invDraft.items.filter(i=>String(i.desc||'').trim());
+  if(!items.length)return toast('Agrega al menos una línea');
+  const total=items.reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+  const id=uid();
+  S.seqInv=(S.seqInv||0)+1;
+  const company=S.companies.find(x=>x.id===window._invCompany);
+  S.invoices.push({id,companyId:window._invCompany,number:num,date,items,total,notes,status:'Emitida',by:(meU()?meU().name:'—')});
+  addLog('Factura '+num,'','','','','Empresa: '+(company?company.name:''),date);
+  closeM();commit();toast('Factura guardada');
+}
+function invoiceView(invId){
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  const c=S.companies.find(x=>x.id===inv.companyId)||{name:'—'};
+  const rows=(inv.items||[]).map(i=>`<tr><td>${esc(i.desc)}</td><td>${i.qty}</td><td>$${Number(i.price).toFixed(2)}</td><td>$${(Number(i.qty)*Number(i.price)).toFixed(2)}</td></tr>`).join('');
+  modal(`<div class="sheet-head"><h3>Factura #${esc(inv.number)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <div class="kv">
+      <div><span>Empresa</span><b>${esc(c.name)}</b></div>
+      <div><span>Fecha</span><b>${esc(inv.date)}</b></div>
+      <div><span>Estado</span>${pill(inv.status||'Emitida')}</div>
+      <div><span>Total</span><b>$${Number(inv.total).toFixed(2)}</b></div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px">
+      <thead><tr style="background:var(--surface-2)"><th style="padding:6px;text-align:left">Descripción</th><th style="padding:6px">Cant</th><th style="padding:6px">Precio</th><th style="padding:6px">Subtotal</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${inv.notes?`<p style="font-size:13px;color:var(--text-2)">${esc(inv.notes)}</p>`:''}
+    <div class="actions">
+      <button class="btn primary" onclick="invoicePrint('${invId}')">🖨 Imprimir</button>
+      <button class="btn danger" onclick="invoiceDelete('${invId}')">Eliminar</button>
+    </div>`);
+}
+function invoicePrint(invId){
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  const c=S.companies.find(x=>x.id===inv.companyId)||{name:'—'};
+  const rows=(inv.items||[]).map(i=>`<tr><td>${esc(i.desc)}</td><td>${i.qty}</td><td>$${Number(i.price).toFixed(2)}</td><td>$${(Number(i.qty)*Number(i.price)).toFixed(2)}</td></tr>`).join('');
+  $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Factura #${esc(inv.number)}</h2><p>Fecha: ${esc(inv.date)} · Empresa: ${esc(c.name)}${c.rnc?' · RNC: '+esc(c.rnc):''}</p><table><thead><tr><th>Descripción</th><th>Cant</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody>${rows}</tbody></table><p style="text-align:right;font-weight:700">Total: $${Number(inv.total).toFixed(2)}</p>${inv.notes?`<p>${esc(inv.notes)}</p>`:''}`;
+  setTimeout(()=>window.print(),120);
+}
+function invoiceDelete(invId){
+  if(!can('del'))return toast('Sin permiso');
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  form('Eliminar factura',[ ],()=>{
+    S.invoices=S.invoices.filter(i=>i.id!==invId);
+    addLog('Eliminación factura',inv.number,'','','','');
+  },'Eliminar','Se eliminará la factura #'+esc(inv.number)+'.');
+}
+
+/* ---------- Operaciones de dispositivos ---------- */
+function asSim(id){const a=S.sims.filter(s=>s.status==='Disponible');if(!a.length)return toast('No hay SIMs disponibles');form('Asignar SIM',[{l:'SIM disponible',t:'select',r:1,search:1,opts:a.map(s=>[s.id,s.num+' · '+s.op+' · '+s.iccid])}],v=>{const g=G(id),s=SM(v[0]);g.sim=s.id;s.status='Activa en GPS';addLog('Asignación SIM','',g.imei,'','',s.num)})}
+function unSim(id){form('Quitar SIM',[{l:'La SIM pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}],v=>{const g=G(id),s=SM(g.sim);s.status=v[0];addLog('Retiro SIM','',g.imei,'','',s.num+' → '+v[0]);g.sim=null})}
+function trf(id){const g=G(id);form('Transferir almacén',[{l:'Almacén destino',t:'select',r:1,opts:S.wh.filter(w=>w.id!==g.wh).map(w=>[w.id,w.name])},{l:'Responsable',r:1},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const f=wn(g.wh);g.wh=v[0];addLog('Transferencia','',g.imei,v[1],'',f+' → '+wn(v[0]),v[2])})}
+function stF(id){const g=G(id);form('Cambiar estado',[{l:'Estado',t:'select',opts:['Disponible (Nuevo)','Disponible (Reacondicionado)','Desinstalado','En Revisión / Dañado','Perdido'].map(x=>[x,x])}],v=>{addLog('Cambio de estado','',g.imei,'','',g.status+' → '+v[0]);g.status=v[0]})}
+function sendSD(){const ids=[...sel].filter(i=>G(i)&&isAv(G(i)));if(!ids.length)return toast('Selecciona al menos un GPS disponible');form('Enviar a Santo Domingo ('+ids.length+')',[{l:'Fecha',t:'date',val:today(),r:1},{l:'Mensajero / Empresa',t:'select',r:1,opts:['Caribe Tours','Metro','Mensajero interno','Otro'].map(x=>[x,x])},{l:'Guía / Nota',r:1}],v=>{ids.forEach(i=>{const g=G(i);S.ship.push({id:uid(),gps:i,date:v[0],carrier:v[1],note:v[2],status:'En tránsito',prev:g.status,from:g.wh});g.status='Enviado a Santo Domingo';addLog('Envío a Santo Domingo','',g.imei,v[1],'',v[2],v[0])});sel.clear()},'Enviar')}
+function recv(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Confirmar recepción',[{l:'Almacén destino',t:'select',r:1,opts:WO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=v[0];g.status=s.prev;s.status='Recibido';addLog('Recepción Santo Domingo','',g.imei,s.carrier,'','Destino: '+wn(v[0]),v[1])})}
+function ret(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Devolver a DFC Santiago',[{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=s.from;g.status=s.prev;s.status='Devuelto';addLog('Devolución a DFC Santiago','',g.imei,s.carrier,'','',v[0])})}
+
+/* ============ FUNCIONES QUE FALTABAN ============ */
+const ESTS=[['Desinstalado','Desinstalado'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado'],['Perdido','Perdido']];
+const gOpts=w=>[['','— Seleccione —']].concat(S.gps.filter(g=>g.wh===w&&isAv(g)).map(g=>[g.id,`${g.imei} · ${g.model} · ${g.sim&&SM(g.sim)?SM(g.sim).num:'sin SIM'}`]));
+
+function inst(vid){
+  const v=V(vid);if(!v)return;
+  const avail=S.gps.filter(g=>isAv(g));
+  if(!avail.length)return toast('No hay GPS disponibles');
+  form('Instalar GPS',[
+    {l:'GPS disponible',t:'select',r:1,search:1,opts:avail.map(g=>[g.id,`${g.imei} · ${g.model} · ${wn(g.wh)}`])},
+    {l:'Técnico',t:'select',r:1,opts:TO()},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Ubicación / Relay'},
+    {l:'Notas',t:'textarea'}
+  ],v2=>{
+    const g=G(v2[0]);if(!g)return 'GPS no encontrado';
+    const tech=TN(v2[1]);
+    g.status='Instalado';
+    v.gps=g.id;
+    v.status='Activo / Instalado';
+    if(v2[3])v.loc=v2[3];
+    addLog('Instalación',v.code,g.imei,tech,'',v2[4]||'',v2[2]);
+  },'Instalar');
+}
+
+function unin(vid){
+  const v=V(vid);if(!v||!v.gps)return toast('Sin GPS');
+  const g=G(v.gps);if(!g)return;
+  form('Desinstalar GPS',[
+    {l:'Técnico',t:'select',r:1,opts:TO()},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Motivo',t:'select',opts:['Cambio de equipo','Falla del equipo','Fin de contrato','Mantenimiento','Otro'].map(x=>[x,x])},
+    {l:'Notas',t:'textarea'}
+  ],v2=>{
+    const tech=TN(v2[0]);
+    const oldImei=g.imei;
+    g.status='Desinstalado';
+    v.gps=null;
+    v.status='Desinstalado';
+    addLog('Desinstalación',v.code,oldImei,tech,v2[2],v2[3]||'',v2[1]);
+  },'Desinstalar');
+}
+
+function swap(vid){
+  const v=V(vid);if(!v||!v.gps)return;
+  const oldG=G(v.gps);if(!oldG)return;
+  const avail=S.gps.filter(g=>isAv(g));
+  if(!avail.length)return toast('No hay GPS disponibles');
+  form('Cambio de GPS',[
+    {l:'Nuevo GPS',t:'select',r:1,search:1,opts:avail.map(g=>[g.id,`${g.imei} · ${g.model}`])},
+    {l:'Técnico',t:'select',r:1,opts:TO()},
+    {l:'Fecha',t:'date',val:today(),r:1},
+    {l:'Motivo',t:'select',opts:['Cambio de equipo','Falla del equipo','Actualización','Otro'].map(x=>[x,x])},
+    {l:'Notas',t:'textarea'}
+  ],v2=>{
+    const newG=G(v2[0]);if(!newG)return 'GPS no encontrado';
+    const tech=TN(v2[1]);
+    oldG.status='Desinstalado';
+    newG.status='Instalado';
+    v.gps=newG.id;
+    addLog('Cambio de GPS',v.code,newG.imei,tech,v2[3],`Reemplaza ${oldG.imei}. ${v2[4]||''}`,v2[2]);
+  },'Cambiar');
+}
+
+function delGps(id){
+  if(!can('del'))return toast('Sin permiso');
+  const g=G(id);if(!g)return;
+  form('Eliminar GPS',[],()=>{
+    S.gps=S.gps.filter(x=>x.id!==id);
+    S.veh.forEach(v=>{if(v.gps===id)v.gps=null});
+    addLog('Eliminación GPS','',g.imei,'','','');
+  },'Eliminar','Se eliminará el GPS '+g.imei+' y se desasignará de vehículos.');
+}
+
+function delSim(id){
+  if(!can('del'))return toast('Sin permiso');
+  const s=SM(id);if(!s)return;
+  form('Eliminar SIM',[],()=>{
+    S.sims=S.sims.filter(x=>x.id!==id);
+    S.gps.forEach(g=>{if(g.sim===id)g.sim=null});
+    addLog('Eliminación SIM','','','','',s.num);
+  },'Eliminar','Se eliminará la SIM '+s.num);
+}
+
+function delVeh(id){
+  if(!can('del'))return toast('Sin permiso');
+  const v=V(id);if(!v)return;
+  form('Eliminar vehículo',[],()=>{
+    if(v.gps){const g=G(v.gps);if(g)g.status='Desinstalado'}
+    S.veh=S.veh.filter(x=>x.id!==id);
+    addLog('Eliminación vehículo',v.code,'','','','');
+  },'Eliminar','Se eliminará el vehículo '+v.code);
+}
+
+/* ---------- Cuentas / Backup ---------- */
+function newAcc(){
+  if(!can('acc'))return toast('Sin permiso');
+  form('Nueva cuenta',[
+    {l:'Nombre',r:1},
+    {l:'Correo',t:'email',r:1},
+    {l:'Contraseña',t:'password',r:1},
+    {l:'Rol',t:'select',opts:Object.keys(ROLES).filter(r=>r!=='Propietario').map(r=>[r,r])},
+    {l:'Alcance',t:'select',opts:[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]))}
+  ],async v=>{
+    if(v[2].length<6)return 'Contraseña mínimo 6 caracteres';
+    try{
+      const secondaryApp=firebase.initializeApp(firebaseConfig,'secondary-'+uid());
+      const secAuth=secondaryApp.auth();
+      const cred=await secAuth.createUserWithEmailAndPassword(v[1],v[2]);
+      await cred.user.updateProfile({displayName:v[0]});
+      await fbDb.collection('users').doc(cred.user.uid).set({
+        name:v[0],email:v[1],role:v[3],scopeWh:v[4]
+      });
+      await secAuth.signOut();
+      try{secondaryApp.delete()}catch(e){}
+      addLog('Alta cuenta','','','','',v[0]+' · '+v[3]);
+    }catch(e){
+      return e.message||'Error al crear cuenta';
+    }
+  },'Crear');
+}
+
+function accRole(id){
+  if(!can('acc'))return;
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  form('Cambiar rol · '+u.name,[{l:'Rol',t:'select',r:1,opts:Object.keys(ROLES).filter(r=>r!=='Propietario').map(r=>[r,r])}],async v=>{
+    try{
+      await fbDb.collection('users').doc(id).update({role:v[0]});
+    }catch(e){return e.message||'Error'}
+  },'Guardar');
+}
+
+function accWh(id){
+  if(!can('acc'))return;
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  form('Alcance de almacén · '+u.name,[{l:'Almacén',t:'select',r:1,opts:[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]))}],async v=>{
+    try{
+      await fbDb.collection('users').doc(id).update({scopeWh:v[0]});
+    }catch(e){return e.message||'Error'}
+  },'Guardar');
+}
+
+function accPw(id){
+  if(id!==S.me)return;
+  form('Cambiar mi contraseña',[{l:'Nueva contraseña',t:'password',r:1}],async v=>{
+    if(v[0].length<6)return 'Mínimo 6 caracteres';
+    try{
+      await fbAuth.currentUser.updatePassword(v[0]);
+      toast('Contraseña actualizada');
+    }catch(e){return e.message||'Error'}
+  },'Cambiar');
+}
+
+function accDel(id){
+  if(!can('acc'))return;
+  const u=S.users.find(x=>x.id===id);if(!u)return;
+  form('Eliminar cuenta',[],async()=>{
+    try{
+      await fbDb.collection('users').doc(id).delete();
+      addLog('Eliminación cuenta','','','','',u.name);
+    }catch(e){return e.message||'Error'}
+  },'Eliminar','Se eliminará el acceso de '+u.name+'. (El registro en Auth permanece.)');
+}
+
+function backup(){
+  const opts=[
+    {l:'JSON completo',d:'Respaldo completo del sistema',ic:'📦',fn:()=>{
+      saveFile('gps-on-backup-'+today()+'.json',JSON.stringify(S,null,2),'application/json');
+      S.lastBackup=today();commit();toast('Respaldo descargado');
+    }},
+    {l:'Excel general',d:'GPS, SIMs, vehículos, empresas, historial',ic:'📊',fn:()=>{
+      const wb=XLSX.utils.book_new();
+      const gs=S.gps.map(g=>{const s=g.sim&&SM(g.sim);return {IMEI:g.imei,Modelo:g.model,Almacen:wn(g.wh),Estado:g.status,SIM:s?s.num:'',Notas:g.notes||''}});
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(gs),'GPS');
+      const ss=S.sims.map(s=>({Numero:s.num,ICCID:s.iccid,Operadora:s.op,Plan:s.plan||'',Estado:s.status}));
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(ss),'SIMs');
+      const vs=S.veh.map(v=>{const g=v.gps&&G(v.gps);return {Codigo:v.code,Placa:v.placa,Marca:v.marca,Modelo:v.modelo,Anio:v.anio,Cliente:v.cliente,Estado:v.status,IMEI:g?g.imei:''}});
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(vs),'Vehiculos');
+      const cs=S.companies.map(c=>({Nombre:c.name,RNC:c.rnc||'',Telefono:c.tel||'',Email:c.email||''}));
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(cs),'Empresas');
+      const ls=S.log.map(l=>({Fecha:l.date,Operacion:l.type,Vehiculo:l.veh||'',IMEI:l.imei||'',Tecnico:l.tech||'',Notas:l.notes||''}));
+      XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(ls),'Historial');
+      saveFile('gps-on-general-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+      S.lastBackup=today();commit();toast('Excel descargado');
+    }},
+    {l:'Restaurar respaldo',d:'Cargar archivo JSON',ic:'⬆️',fn:()=>{
+      const inp=document.createElement('input');inp.type='file';inp.accept='.json,application/json';
+      inp.onchange=async e=>{
+        const file=e.target.files[0];if(!file)return;
+        try{
+          const data=JSON.parse(await file.text());
+          if(!data.wh||!data.gps)return toast('Archivo inválido');
+          if(!confirm('¿Reemplazar TODOS los datos actuales con este respaldo?'))return;
+          S=data;
+          try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+          syncToCloud();
+          toast('Respaldo restaurado');
+          app();
+        }catch(err){toast('Error: '+err.message)}
+      };
+      inp.click();
+    }}
+  ];
+  window._backupOpts=opts;
+  modal(`<div class="sheet-head"><h3>Respaldo y exportación</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <div class="card" style="margin-bottom:10px">${opts.map((o,i)=>`<div class="row" onclick="closeM();window._backupOpts[${i}].fn()"><div class="row-ic">${o.ic}</div><div class="row-main"><div class="row-t">${o.l}</div><div class="row-s">${o.d}</div></div><div class="row-r chev">›</div></div>`).join('')}</div>
+    <p style="font-size:12px;color:var(--text-2);margin:10px 0 0">Último respaldo: ${S.lastBackup||'nunca'}</p>`);
+}
+
+/* ---------- Arranque ---------- */
+app();
+</script>
+</body>
+</html>
