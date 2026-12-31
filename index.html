@@ -156,8 +156,7 @@ main{max-width:680px;margin:0 auto;padding:0 14px calc(112px + env(safe-area-ins
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01ms!important;transition-duration:.01ms!important}}
 @media print{html,body{background:#fff!important}body>*:not(#pr){display:none!important}:root{padding:0}#pr{display:block;color:#000;font-family:system-ui,Arial,sans-serif}#pr h1{font-size:18px;margin:0}#pr h2{font-size:15px;margin:2px 0}#pr h3{font-size:13px;margin:14px 0 4px}#pr p{font-size:11px;color:#444;margin:0 0 6px}#pr table{width:100%;border-collapse:collapse;font-size:11px}#pr th,#pr td{border:1px solid #999;padding:3px 6px;text-align:left}#pr th{background:#e5e7eb}#pr tr{break-inside:avoid}}
 </style>
-</head>
-<body>
+</head><body>
 <div id="splash">
   <div class="splash-logo-wrap">
     <div class="radar"></div>
@@ -221,17 +220,24 @@ main{max-width:680px;margin:0 auto;padding:0 14px calc(112px + env(safe-area-ins
 <div id="modal"></div>
 <div id="pr"></div>
 <script>
+/* ============================================================
+   GPS ON REAL TIME — app.js (single-file PWA)
+   ============================================================ */
+
 const firebaseConfig={
   apiKey:"AIzaSyCi-oYLHDVCd0IIMjqxilvzzyZUqFW28ZQ",
-authDomain:"gps-on-real-time-2090f.firebaseapp.com",
-databaseURL:"https://gps-on-real-time-2090f-default-rtdb.firebaseio.com",
-projectId:"gps-on-real-time-2090f",
-storageBucket:"gps-on-real-time-2090f.firebasestorage.app",
-messagingSenderId:"710464921188",
-appId:"1:710464921188:web:1ed1b4fde2aebc1e668971"
+  authDomain:"gps-on-real-time-2090f.firebaseapp.com",
+  databaseURL:"https://gps-on-real-time-2090f-default-rtdb.firebaseio.com",
+  projectId:"gps-on-real-time-2090f",
+  storageBucket:"gps-on-real-time-2090f.firebasestorage.app",
+  messagingSenderId:"710464921188",
+  appId:"1:710464921188:web:1ed1b4fde2aebc1e668971"
 };
+
 let fbApp=null,fbAuth=null,fbDb=null,rtStarted=false,rtUnsubs=[];
 let SYNC_STATUS={state:'init',msg:'Iniciando…',extra:'',time:''},LAST_ERR_TOAST='';
+let _pendingName='';
+
 function setStatus(state,msg,extra){
   SYNC_STATUS={state,msg,extra:extra||'',time:new Date().toLocaleTimeString()};
   const el=document.getElementById('syncbar');
@@ -286,8 +292,8 @@ async function forceReconnect(){
     setStatus('warn','Reconectando Firestore…');
     stopRealtime();
     try{await fbDb.enableNetwork()}catch(e){}
+    initDone=false;
     await initCloud();
-    await syncToCloud();
     closeM();
   }catch(e){
     setStatus('err','Fallo al reconectar: '+(e.code||e.message),e.message||'');
@@ -323,7 +329,8 @@ const today=()=>{const d=new Date();return new Date(d-d.getTimezoneOffset()*6e4)
 const daysAgo=d=>d?Math.floor((new Date(today())-new Date(d))/86400000):999;
 const isAv=g=>g.status.startsWith('Disponible'),isDFC=w=>w.name.trim().toLowerCase()==='dfc santiago';
 const blank=()=>({owner:null,logged:false,quick:false,wh:[{id:'w1',name:'On Real Time'},{id:'w2',name:'DFC Santiago'}],gps:[],sims:[],veh:[],tech:[{id:'t_kevin',name:'Kevin',tel:'',zone:'',status:'Activo'}],kevin:1,users:[],me:null,ship:[],log:[],seq:0,lastBackup:'',invOpts:{gps:1,sims:1,veh:1},companies:[],invoices:[],seqInv:0});
-let S,tab='Panel',cw='w1',whMode='gps',sel=new Set(),built=false,whF='',histF={from:'',to:'',type:'',tech:'',q:''};
+
+let S,tab='Panel',cw='w1',whMode='gps',sel=new Set(),built=false,initDone=false,whF='',histF={from:'',to:'',type:'',tech:'',q:''};
 try{S=JSON.parse(localStorage.getItem(K))}catch(e){}
 if(!S||!S.wh){S=blank()}
 if(!S.companies)S.companies=[];
@@ -340,6 +347,7 @@ const TO=()=>S.tech.filter(t=>t.status==='Activo').map(t=>[t.id,t.name]).concat(
 const WO=()=>S.wh.map(w=>[w.id,w.name]);
 const isNT=f=>Array.isArray(f.opts)&&f.opts.some(o=>o[0]==='__new');
 let LAST_SYNC={cols:{}},syncing=false,needSync=false;
+
 function chunkWriter(){
   let b=fbDb.batch(),ops=0,promises=[];
   return{
@@ -350,6 +358,9 @@ function chunkWriter(){
 }
 async function syncToCloud(){
   if(!fbDb||!fbAuth||!fbAuth.currentUser)return;
+  if(!initDone)return;                        // no escribir antes de leer la nube
+  if(S.quick)return;                          // nunca en modo rápido
+  if(role()==='Consulta')return;              // Consulta no escribe
   if(syncing){needSync=true;return}
   syncing=true;
   try{
@@ -418,14 +429,21 @@ async function initCloud(){
   try{
     setStatus('warn','Conectando con Firestore…');
     const cfg=await fbDb.collection('config').doc('main').get();
-    if(!cfg.exists)await syncToCloud();
-    else{const x=cfg.data();['wh','seq','seqInv','invOpts','lastBackup','kevin'].forEach(k=>{if(x[k]!==undefined)S[k]=x[k]})}
+    if(!cfg.exists){
+      // Primera vez: una escritura de bootstrap controlada
+      const prev=initDone;initDone=true;
+      try{await syncToCloud()}finally{initDone=prev}
+    }else{
+      const x=cfg.data();
+      ['wh','seq','seqInv','invOpts','lastBackup','kevin'].forEach(k=>{if(x[k]!==undefined)S[k]=x[k]});
+    }
     setStatus('ok','Conectado · activando tiempo real');
   }catch(e){
     console.warn('initCloud',e);
     setStatus('err','Error al leer Firestore: '+(e.code||e.message),e.message||'');
     showErrOnce(e,'Firestore');
   }
+  initDone=true;
   startRealtime();
 }
 document.addEventListener('visibilitychange',()=>{
@@ -441,8 +459,7 @@ window.addEventListener('online',()=>{
     syncToCloud();
   }
 });
-window.addEventListener('offline',()=>setStatus('err','Sin conexión a internet'));
-const ICO={
+window.addEventListener('offline',()=>setStatus('err','Sin conexión a internet'));const ICO={
   panel:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>`,
   box:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>`,
   car:`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 17h14v-5l-2-5H7l-2 5v5z"/><circle cx="7.5" cy="17" r="1.5"/><circle cx="16.5" cy="17" r="1.5"/></svg>`,
@@ -537,63 +554,98 @@ function form(title,F,ok,lab='Confirmar',msg='',perm){
   const e=await ok(v);if(e){if(nw>=0)S.tech.pop();return $('#err').textContent=e}closeM();commit()}
 }
 function app(){
- if(fbAuth&&!fbAuth.currentUser&&!S.quick){if(S.logged){S.logged=false;S.me=null}built=false;authView();hideSplash();return}
- if(!fbAuth&&!S.quick&&!S.logged){built=false;authView();hideSplash();return}
- if(!S.logged){built=false;authView();hideSplash();return}
- if(!S.wh.find(w=>w.id===cw))cw=S.wh[0].id;
- const u=meU();if(u&&u.scopeWh&&u.scopeWh!=='all')cw=u.scopeWh;
- if(!built){shell();built=true}
- renderMain();hideSplash();
+  // Si hay sesión real de Firebase, cualquier "quick" residual se descarta.
+  if(fbAuth&&fbAuth.currentUser){
+    S.quick=false;S.logged=true;S.me=fbAuth.currentUser.uid;
+    S.users=(S.users||[]).filter(u=>u.id!=='local');
+  }
+  if(fbAuth&&!fbAuth.currentUser&&!S.quick){if(S.logged){S.logged=false;S.me=null}built=false;authView();hideSplash();return}
+  if(!fbAuth&&!S.quick&&!S.logged){built=false;authView();hideSplash();return}
+  if(!S.logged){built=false;authView();hideSplash();return}
+  if(!S.wh.find(w=>w.id===cw))cw=S.wh[0].id;
+  const u=meU();if(u&&u.scopeWh&&u.scopeWh!=='all')cw=u.scopeWh;
+  if(!built){shell();built=true}
+  renderMain();hideSplash();
 }
 function authView(){
  const n=!S.users.length;
- $('#root').innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(10,132,255,.16) 0%,var(--bg) 60%)"><div style="width:100%;max-width:360px"><div style="text-align:center;margin-bottom:22px"><div style="font-size:34px;font-weight:900;font-style:italic;letter-spacing:-.03em">GPS <span style="color:var(--brand)">ON</span></div><div style="font-size:10px;letter-spacing:.4em;color:var(--text-2);font-style:italic;font-weight:600">REAL TIME</div></div><div class="card" style="padding:20px"><h2 style="margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.02em">${n?'Crear cuenta':'Iniciar sesión'}</h2><label class="field"><span>Nombre completo</span><input id="a0" class="input" autocomplete="name"></label><label class="field"><span>Correo</span><input id="a1" type="email" class="input" autocomplete="email"></label><label class="field"><span>Contraseña</span><input id="a2" type="password" class="input" autocomplete="current-password"></label><p id="aerr" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><button class="btn primary block" onclick="doLogin()" style="margin-bottom:8px">${n?'Crear cuenta':'Entrar / Registrarse'}</button><button class="btn ghost block" onclick="S.quick=true;S.me=null;S.logged=true;S.users=[{id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'}];commit()" style="margin-bottom:8px">Entrar en modo rápido (local)</button><button class="btn ghost block" onclick="doInstall()">📲 Instalar como app</button></div><p style="font-size:11px;color:var(--text-3);text-align:center;margin-top:12px">Sincronización en tiempo real con Firebase · Proyecto gps-on-real-time</p></div></div>`;
+ $('#root').innerHTML=`<div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 30%,rgba(10,132,255,.16) 0%,var(--bg) 60%)"><div style="width:100%;max-width:360px"><div style="text-align:center;margin-bottom:22px"><div style="font-size:34px;font-weight:900;font-style:italic;letter-spacing:-.03em">GPS <span style="color:var(--brand)">ON</span></div><div style="font-size:10px;letter-spacing:.4em;color:var(--text-2);font-style:italic;font-weight:600">REAL TIME</div></div><div class="card" style="padding:20px"><h2 style="margin:0 0 14px;font-size:19px;font-weight:700;letter-spacing:-.02em">${n?'Crear cuenta':'Iniciar sesión'}</h2><label class="field"><span>Nombre completo</span><input id="a0" class="input" autocomplete="name"></label><label class="field"><span>Correo</span><input id="a1" type="email" class="input" autocomplete="email"></label><label class="field"><span>Contraseña</span><input id="a2" type="password" class="input" autocomplete="current-password"></label><p id="aerr" style="color:var(--red);font-size:13px;margin:0 0 8px"></p><button class="btn primary block" onclick="doLogin()" style="margin-bottom:8px">${n?'Crear cuenta':'Entrar / Registrarse'}</button><button class="btn ghost block" onclick="S.quick=true;S.me=null;S.logged=true;S.users=[{id:'local',name:'Modo Rápido',email:'',role:'Propietario',scopeWh:'all'}];commit()" style="margin-bottom:8px">Entrar en modo rápido (local)</button><button class="btn ghost block" onclick="doInstall()">📲 Instalar como app</button></div><p style="font-size:11px;color:var(--text-3);text-align:center;margin-top:12px">Sincronización en tiempo real con Firebase · Proyecto gps-on-real-time-2090f</p></div></div>`;
 }
 async function doLogin(){
- const name=document.getElementById('a0')?.value.trim()||'',email=document.getElementById('a1').value.trim().toLowerCase(),pass=document.getElementById('a2').value,er=m=>document.getElementById('aerr').textContent=m;
- if(!email||!pass)return er('Complete correo y contraseña');
- if(pass.length<6)return er('La contraseña debe tener al menos 6 caracteres');
- if(!fbAuth)return er('Firebase no cargó. Revise su conexión a internet.');
- try{
-   try{await fbAuth.signInWithEmailAndPassword(email,pass)}
-   catch(e){
-     if(e.code==='auth/user-not-found'||e.code==='auth/invalid-credential'||e.code==='auth/wrong-password'){
-       if(e.code==='auth/wrong-password')return er('Contraseña incorrecta');
-       const cred=await fbAuth.createUserWithEmailAndPassword(email,pass),nm=name||email.split('@')[0];
-       await cred.user.updateProfile({displayName:nm});
-       let isFirst=false;try{const all=await fbDb.collection('users').limit(1).get();isFirst=all.empty}catch(_){}
-       await fbDb.collection('users').doc(cred.user.uid).set({name:nm,email,role:isFirst?'Propietario':'Consulta',scopeWh:'all'});
-     }else throw e;
-   }
- }catch(e){er(e.message||'Error de acceso')}
+  const name=document.getElementById('a0')?.value.trim()||'',
+        email=document.getElementById('a1').value.trim().toLowerCase(),
+        pass=document.getElementById('a2').value,
+        er=m=>document.getElementById('aerr').textContent=m;
+  if(!email||!pass)return er('Complete correo y contraseña');
+  if(pass.length<6)return er('La contraseña debe tener al menos 6 caracteres');
+  if(!fbAuth)return er('Firebase no cargó. Revise su conexión a internet.');
+  _pendingName=name;
+  try{
+    try{await fbAuth.signInWithEmailAndPassword(email,pass)}
+    catch(e){
+      if(e.code==='auth/user-not-found'||e.code==='auth/invalid-credential'){
+        await fbAuth.createUserWithEmailAndPassword(email,pass);
+      }else if(e.code==='auth/wrong-password'){
+        return er('Contraseña incorrecta');
+      }else throw e;
+    }
+  }catch(e){er(e.message||'Error de acceso')}
 }
 async function out(){
- S.quick=false;S.logged=false;S.me=null;
+ S.quick=false;S.logged=false;S.me=null;initDone=false;
  stopRealtime();
  try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
  if(fbAuth)await fbAuth.signOut();
  tab='Panel';app();
 }
 if(fbAuth){
- fbAuth.onAuthStateChanged(async user=>{
-   if(user){
-     S.quick=false;S.logged=true;S.me=user.uid;
-     try{
-       const ref=fbDb.collection('users').doc(user.uid),snap=await ref.get();
-       if(!snap.exists){let isFirst=false;try{const all=await fbDb.collection('users').limit(1).get();isFirst=all.empty}catch(_){};await ref.set({name:user.displayName||user.email.split('@')[0],email:user.email||'',role:isFirst?'Propietario':'Consulta',scopeWh:'all'})}
-     }catch(e){console.warn('profile',e);setStatus('err','Error perfil: '+(e.code||e.message))}
-     stopRealtime();
-     await initCloud();
-     if(!built){shell();built=true}
-     app();
-   }else if(!S.quick){stopRealtime();built=false;authView();hideSplash()}
- });
+  fbAuth.onAuthStateChanged(async user=>{
+    if(user){
+      // 1) Limpiar contaminación de Modo Rápido
+      S.quick=false;S.logged=true;S.me=user.uid;
+      S.users=(S.users||[]).filter(u=>u.id!=='local');
+
+      // 2) Cargar/crear perfil INMEDIATAMENTE
+      try{
+        const ref=fbDb.collection('users').doc(user.uid);
+        const snap=await ref.get();
+        const nm=_pendingName||user.displayName||(user.email?user.email.split('@')[0]:'Usuario');
+        if(_pendingName&&!user.displayName){try{await user.updateProfile({displayName:_pendingName})}catch(e){}}
+        _pendingName='';
+        let profile;
+        if(!snap.exists){
+          let isFirst=false;
+          try{const all=await fbDb.collection('users').limit(1).get();isFirst=all.empty}catch(_){}
+          profile={name:nm,email:user.email||'',role:isFirst?'Propietario':'Consulta',scopeWh:'all'};
+          await ref.set(profile);
+        }else{
+          profile=snap.data();
+        }
+        const entry={id:user.uid,...profile};
+        S.users=S.users.some(u=>u.id===user.uid)
+          ? S.users.map(u=>u.id===user.uid?entry:u)
+          : S.users.concat([entry]);
+        try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+      }catch(e){
+        console.warn('profile',e);
+        setStatus('err','Error perfil: '+(e.code||e.message),e.message||'');
+      }
+
+      // 3) Cargar config + activar tiempo real
+      stopRealtime();
+      await initCloud();
+      if(!built){shell();built=true}
+      app();
+    }else if(!S.quick){
+      stopRealtime();built=false;initDone=false;
+      authView();hideSplash();
+    }
+  });
 }else{
- setStatus('err','Firebase no cargó (sin internet o CDN bloqueado)');
- app();
+  setStatus('err','Firebase no cargó (sin internet o CDN bloqueado)');
+  app();
 }
-function shell(){$('#root').innerHTML=`<header class="topbar"><div class="brand">GPS <span>ON</span></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" oninput="renderMain()" placeholder="Buscar…"></div><button class="icon-btn" onclick="scanInto('q')" title="Escanear">📷</button><button class="icon-btn" onclick="toggleTheme()" title="Tema" id="btnTheme">${themeIcon()}</button></header><div id="syncbar" class="syncbar warn"><span>🟡 Conectando…</span></div><main id="main"></main><nav class="tabbar" id="tabbar"></nav>`;setStatus(SYNC_STATUS.state,SYNC_STATUS.msg,SYNC_STATUS.extra)}
-function go(t){tab=t;const q=$('#q');if(q)q.value='';renderMain()}
+function shell(){$('#root').innerHTML=`<he ader class="topbar"><div class="brand">GPS <span>ON</span></div><div class="search"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" oninput="renderMain()" placeholder="Buscar…"></div><button class="icon-btn" onclick="scanInto('q')" title="Escanear">📷</button><button class="icon-btn" onclick="toggleTheme()" title="Tema" id="btnTheme">${themeIcon()}</button></header><div id="syncbar" class="syncbar warn"><span>🟡 Conectando…</span></div><main id="main"></main><nav class="tabbar" id="tabbar"></nav>`;setStatus(SYNC_STATUS.state,SYNC_STATUS.msg,SYNC_STATUS.extra)}function go(t){tab=t;const q=$('#q');if(q)q.value='';renderMain()}
 const tabGroup=t=>['Técnicos','Historial','Cuentas'].includes(t)?'Más':t;
 function renderMain(){
  const q=($('#q')?.value||'').trim().toLowerCase();
@@ -636,7 +688,7 @@ function gpsWhHTML(w){
  const all=S.gps.filter(g=>g.wh===w.id&&g.status!=='Instalado'&&g.status!=='Enviado a Santo Domingo');
  const avail=all.filter(isAv),des=all.filter(g=>g.status==='Desinstalado'),oth=all.filter(g=>!isAv(g)&&g.status!=='Desinstalado');
  const tr=S.ship.filter(s=>s.status==='En tránsito'&&s.from===w.id),d=isDFC(w);
- return `<div class="grid-3" style="margin-bottom:10px">${statCard(avail.length,'Disponibles')}${statCard(des.length,'Desinstalados')}${statCard(oth.length,'Revisión')}</div><div class="quick" style="margin-bottom:6px"><button class="btn primary" onclick="invMenu('${w.id}')">🖨 Inventario</button>${d?`<button class="btn" onclick="sendSD()">📦 Enviar SD</button>`:`<button class="btn" onclick="newWh()">+ Almacén</button>`}</div>${d?`<p style="font-size:12px;color:var(--text-2);margin:6px 2px 0">Marca los GPS disponibles y envía a Santo Domingo.</p>`:''}<div class="chips" style="margin-top:8px"><button class="chip ${!whF?'on':''}" onclick="whF='';renderMain()">Todos</button>${ORD.map(s=>`<button class="chip ${whF===s?'on':''}" onclick="whF='${s}';renderMain()">${s.replace('Disponible (','').replace(')','').replace('En Revisión / ','')}</button>`).join('')}</div>${secTitle('Disponibles y en revisión')}${(avail.concat(oth).filter(g=>!whF||g.status===whF).length)?`<div class="card">${avail.concat(oth).filter(g=>!whF||g.status===whF).map(g=>d&&isAv(g)?rowGpsSel(g):rowGps(g)).join('')}</div>`:'<div class="empty">Sin dispositivos</div>'}${des.length?`${secTitle('Desinstalados')}<div class="card">${des.map(rowGps).join('')}</div>`:''}${tr.length?`${secTitle('En tránsito a Santo Domingo')}<div class="card">${tr.map(s=>{const g=G(s.gps);return `<div class="row" style="cursor:default"><div class="row-ic">📦</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)} · ${esc(s.date)} · ${esc(s.carrier)} · ${esc(s.note)}</div></div></div>`}).join('')}</div>`:''}`;
+ return `<div class="grid-3" style="margin-bottom:10px">${statCard(avail.length,'Disponibles')}${statCard(des.length,'Desinstalados')}${statCard(oth.length,'Revisión')}</div><div class="quick" style="margin-bottom:6px"><button class="btn primary" onclick="invMenu('${w.id}')">🖨 Inventario</button>${d?`<button class="btn" onclick="sendSD()">📦 Enviar SD</button>`:`<button class="btn" onclick="newWh()">+ Almacén</button>`}</div>${d?`<p style="font-size:12px;color:var(--text-2);margin:6px 2px 0">Marca los GPS disponibles y envía a Santo Domingo.</p>`:''}<div class="chips" style="margin-top:8px"><button class="chip ${!whF?'on':''}" onclick="whF='';renderMain()">Todos</button>${ORD.map(s=>`<button class="chip ${whF===s?'on':''}" onclick="whF='${s}';renderMain()">${s.replace('Disponible (','').replace(')','').replace('En Revisión / ','')}</button>`).join('')}</div>${secTitle('Disponibles y en revisión')}${(avail.concat(oth).filter(g=>!whF||g.status===whF).length)?`<div class="card">${avail.concat(oth).filter(g=>!whF||g.status===whF).map(g=>d&&isAv(g)?rowGpsSel(g):rowGps(g)).join('')}</div>`:'<div class="empty">Sin dispositivos</div>'}${des.length?`${secTitle('Desinstalados')}<div class="card">${des.map(rowGps).join('')}</div>`:''}${tr.length?`${secTitle('En tránsito a Santo Domingo')}<div class="card">${tr.map(s=>{const g=G(s.gps);return `<div class="row" onclick="shipSheet('${s.id}')"><div class="row-ic">📦</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)} · ${esc(s.date)} · ${esc(s.carrier)} · ${esc(s.note)}</div></div><div class="row-r chev">›</div></div>`}).join('')}</div>`:''}`;
 }
 function toggleSel(id,ck){if(ck)sel.add(id);else sel.delete(id)}
 function rowGpsSel(g){return `<div class="row" onclick="gpsSheet('${g.id}')"><input type="checkbox" style="width:18px;height:18px;accent-color:var(--accent)" onclick="event.stopPropagation();toggleSel('${g.id}',this.checked)" ${sel.has(g.id)?'checked':''}><div class="row-ic">📦</div><div class="row-main"><div class="row-t mono">${esc(g.imei)}</div><div class="row-s">${esc(g.model)}${g.sim&&SM(g.sim)?' · SIM '+esc(SM(g.sim).num):' · sin SIM'}</div></div><div class="row-r">${pill(g.status)}</div></div>`}
@@ -690,7 +742,7 @@ function searchV(q){
  html+=sec('Empresas',cs.map(rowCompany))+sec('Vehículos',vs.map(rowVeh))+sec('GPS',gs.map(rowGps))+sec('SIMs',ss.map(rowSim))+sec('Movimientos',ls.map(rowLog));
  if(!cs.length&&!vs.length&&!gs.length&&!ss.length&&!ls.length)html+='<div class="empty">Sin resultados</div>';
  return html;
-}
+                                                                                                                                                                                                                                                                                                                 }/* ---------- Hojas / detalle ---------- */
 function gpsSheet(id){
  const g=G(id);if(!g)return;
  const mv=g.status!=='Instalado'&&g.status!=='Enviado a Santo Domingo';
@@ -708,6 +760,10 @@ function techSheet(id){
  const t=S.tech.find(x=>x.id===id);if(!t)return;const n=k=>S.log.filter(l=>l.tech===t.name&&l.type===k).length;
  modal(`<div class="sheet-head"><h3>${esc(t.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Teléfono</span><b>${esc(t.tel||'—')}</b></div><div><span>Zona</span><b>${esc(t.zone||'—')}</b></div><div><span>Estado</span>${pill(t.status)}</div><div><span>Instalaciones</span><b>${n('Instalación')}</b></div><div><span>Cambios</span><b>${n('Cambio de GPS')}</b></div><div><span>Desinstalaciones</span><b>${n('Desinstalación')}</b></div></div><div class="actions"><button class="btn" onclick="closeM();tgT('${t.id}')">${t.status==='Activo'?'Marcar Inactivo':'Marcar Activo'}</button><button class="btn" onclick="closeM();techReport('${t.id}')">Ver movimientos</button></div>`);
 }
+function shipSheet(id){
+ const s=S.ship.find(x=>x.id===id);if(!s)return;const g=G(s.gps);
+ modal(`<div class="sheet-head"><h3>Envío a Santo Domingo</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>GPS</span><b class="mono">${esc(g.imei)}</b></div><div><span>Modelo</span><b>${esc(g.model)}</b></div><div><span>Fecha</span><b>${esc(s.date)}</b></div><div><span>Mensajero</span><b>${esc(s.carrier)}</b></div><div><span>Guía / Nota</span><b>${esc(s.note)}</b></div><div><span>Origen</span><b>${esc(wn(s.from))}</b></div><div><span>Estado</span>${pill(s.status)}</div></div><div class="actions"><button class="btn primary" onclick="closeM();recv('${s.id}')">✅ Confirmar recepción</button><button class="btn" onclick="closeM();ret('${s.id}')">↩️ Devolver al origen</button><button class="btn ghost full" onclick="closeM()">Cerrar</button></div>`);
+}
 function hist(k,id){
  const x=k==='g'?G(id):V(id);if(!x)return;
  const L=S.log.filter(l=>k==='g'?(l.imei||'').includes(x.imei):l.veh===x.code).reverse();
@@ -717,6 +773,8 @@ function hist(k,id){
  modal(`<div class="sheet-head"><h3>Historial</h3><button class="icon-btn" onclick="closeM()">✕</button></div>${ctx}<div class="card">${L.map(rowLog).join('')||'<div class="empty">Sin registros</div>'}</div>`);
 }
 function techReport(id){const t=S.tech.find(x=>x.id===id);if(!t)return;const L=S.log.filter(l=>l.tech===t.name).reverse();modal(`<div class="sheet-head"><h3>${esc(t.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><p style="font-size:13px;color:var(--text-2);margin:0 0 10px">${L.length} movimientos</p><div class="card">${L.map(rowLog).join('')||'<div class="empty">Sin registros</div>'}</div>`)}
+
+/* ---------- Altas ---------- */
 function newWh(){form('Nuevo almacén',[{l:'Nombre',r:1}],v=>{if(S.wh.some(w=>w.name.toLowerCase()===v[0].toLowerCase()))return 'Ya existe ese almacén';S.wh.push({id:uid(),name:v[0]})})}
 function newGps(){form('Nuevo GPS',[{l:'IMEI (o escanea)',r:1,scan:1},{l:'Modelo',r:1},{l:'Almacén',t:'select',r:1,opts:WO()},{l:'Estado',t:'select',opts:[['Disponible (Nuevo)','Disponible (Nuevo)'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['Desinstalado','Desinstalado']]},{l:'Observaciones',t:'textarea'}],v=>{if(S.gps.some(g=>g.imei===v[0]))return 'Ya existe un GPS con ese IMEI';S.gps.push({id:uid(),imei:v[0],model:v[1],wh:v[2],status:v[3],sim:null,notes:v[4]});addLog('Alta GPS','',v[0],'','',wn(v[2]))})}
 function newSim(){form('Nueva SIM',[{l:'Número telefónico',r:1},{l:'ICCID / Serial',r:1,scan:1},{l:'Operadora',t:'select',opts:['Claro','Altice','Viva','Otra'].map(x=>[x,x])},{l:'Plan / Notas'},{l:'Estado',t:'select',opts:['Disponible','Suspendida'].map(x=>[x,x])}],v=>{if(S.sims.some(s=>s.iccid===v[1]))return 'Ya existe una SIM con ese ICCID';S.sims.push({id:uid(),num:v[0],iccid:v[1],op:v[2],plan:v[3],status:v[4]})})}
@@ -732,144 +790,15 @@ function newVeh(){form('Nuevo vehículo',[{l:'Empresa (opcional)',t:'select',opt
  S.veh.push({id:uid(),code,marca:v[1],modelo:v[2],anio:v[3],color:v[4],placa:v[5],vin:v[6],tipo:v[7],loc:v[8],cliente,tel,doc,status:'Desinstalado',gps:null,companyId:v[0]||null});
  addLog('Alta vehículo',code,'','','','Cliente: '+cliente);
 })}
-function asSim(id){const a=S.sims.filter(s=>s.status==='Disponible');if(!a.length)return toast('No hay SIMs disponibles');form('Asignar SIM',[{l:'SIM disponible',t:'select',r:1,search:1,opts:a.map(s=>[s.id,s.num+' · '+s.op+' · '+s.iccid])}],v=>{const g=G(id),s=SM(v[0]);g.sim=s.id;s.status='Activa en GPS';addLog('Asignación SIM','',g.imei,'','',s.num)})}
-function unSim(id){form('Quitar SIM',[{l:'La SIM pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}],v=>{const g=G(id),s=SM(g.sim);s.status=v[0];addLog('Retiro SIM','',g.imei,'','',s.num+' → '+v[0]);g.sim=null})}
-function trf(id){const g=G(id);form('Transferir almacén',[{l:'Almacén destino',t:'select',r:1,opts:S.wh.filter(w=>w.id!==g.wh).map(w=>[w.id,w.name])},{l:'Responsable',r:1},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const f=wn(g.wh);g.wh=v[0];addLog('Transferencia','',g.imei,v[1],'',f+' → '+wn(v[0]),v[2])})}
-function stF(id){const g=G(id);form('Cambiar estado',[{l:'Estado',t:'select',opts:['Disponible (Nuevo)','Disponible (Reacondicionado)','Desinstalado','En Revisión / Dañado','Perdido'].map(x=>[x,x])}],v=>{addLog('Cambio de estado','',g.imei,'','',g.status+' → '+v[0]);g.status=v[0]})}
-function sendSD(){const ids=[...sel].filter(i=>G(i)&&isAv(G(i)));if(!ids.length)return toast('Selecciona al menos un GPS disponible');form('Enviar a Santo Domingo ('+ids.length+')',[{l:'Fecha',t:'date',val:today(),r:1},{l:'Mensajero / Empresa',t:'select',r:1,opts:['Caribe Tours','Metro','Mensajero interno','Otro'].map(x=>[x,x])},{l:'Guía / Nota',r:1}],v=>{ids.forEach(i=>{const g=G(i);S.ship.push({id:uid(),gps:i,date:v[0],carrier:v[1],note:v[2],status:'En tránsito',prev:g.status,from:g.wh});g.status='Enviado a Santo Domingo';addLog('Envío a Santo Domingo','',g.imei,v[1],'',v[2],v[0])});sel.clear()},'Enviar')}
-function recv(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Confirmar recepción',[{l:'Almacén destino',t:'select',r:1,opts:WO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=v[0];g.status=s.prev;s.status='Recibido';addLog('Recepción Santo Domingo','',g.imei,s.carrier,'','Destino: '+wn(v[0]),v[1])})}
-function ret(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Devolver a DFC Santiago',[{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=s.from;g.status=s.prev;s.status='Devuelto';addLog('Devolución a DFC Santiago','',g.imei,s.carrier,'','',v[0])})}
-const gOpts=w=>[['','— Seleccione —']].concat(S.gps.filter(g=>g.wh===w&&isAv(g)).map(g=>[g.id,`${g.imei} · ${g.model} · ${g.sim&&SM(g.sim)?SM(g.sim).num:'sin SIM'}`]));
-const ESTS=[['Desinstalado','Desinstalado'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado']];
-const needT=()=>{if(!TO().length){toast('Registra un técnico activo primero');return true}};
-function inst(id){if(needT())return;const v0=V(id);form('Instalar GPS · '+v0.code,[{l:'Almacén',t:'select',r:1,opts:WO()},{l:'GPS disponible',t:'select',r:1,dep:0,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v[1]);g.status='Instalado';v0.gps=g.id;v0.status='Activo / Instalado';addLog('Instalación',v0.code,g.imei,TN(v[2]),'',v[4],v[3])})}
-function swap(id){if(needT())return;const v0=V(id);form('Cambiar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falla técnica','Daño eléctrico','Garantía','Actualización','Equipo mojado','Otro'].map(x=>[x,x])},{l:'Almacén destino del GPS viejo',t:'select',r:1,opts:WO()},{l:'Estado del GPS viejo',t:'select',opts:ESTS},{l:'¿Qué pasa con la SIM?',t:'select',opts:[['pasar','Pasar la misma SIM al GPS nuevo'],['dejar','Dejar la SIM en el viejo']]},{l:'Almacén del GPS nuevo',t:'select',r:1,opts:WO()},{l:'Nuevo GPS',t:'select',r:1,dep:4,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const o=G(v0.gps),n=G(v[5]);o.wh=v[1];o.status=v[2];if(v[3]==='pasar'&&o.sim){n.sim=o.sim;o.sim=null}n.status='Instalado';v0.gps=n.id;addLog('Cambio de GPS',v0.code,o.imei+' → '+n.imei,TN(v[6]),v[0],'Equipo retirado a '+wn(v[1])+' ('+v[2]+')',v[7])})}
-function unin(id){if(needT())return;const v0=V(id);form('Desinstalar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falta de pago','Venta del vehículo','Fin de contrato','Cambio de proveedor','Vehículo en taller','Otro'].map(x=>[x,x])},{l:'Almacén al que regresa',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v0.gps),s=g.sim&&SM(g.sim);g.wh=v[1];g.status=v[2];if(s&&v[3]==='disp'){s.status='Disponible';g.sim=null}if(s&&v[3]==='susp')s.status='Suspendida';v0.gps=null;v0.status='Desinstalado';addLog('Desinstalación',v0.code,g.imei,TN(v[4]),v[0],v[6],v[5])})}
-function delGps(id){const g=G(id);if(g.status==='Instalado'||g.status==='Enviado a Santo Domingo')return toast('No se puede eliminar: está instalado o en tránsito');const s=g.sim&&SM(g.sim);form('Eliminar GPS',s?[{l:'La SIM '+esc(s.num)+' pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}]:[],v=>{if(s)s.status=v[0];S.gps=S.gps.filter(x=>x.id!==id);S.ship=S.ship.filter(x=>x.gps!==id);addLog('Eliminación GPS','',g.imei,'','',g.model+' · '+wn(g.wh))},'Eliminar','Se eliminará el dispositivo del inventario. El historial se conserva.')}
-function delSim(id){const s=SM(id);if(s.status==='Activa en GPS')return toast('Quita la SIM del GPS antes de eliminarla');form('Eliminar SIM',[],()=>{S.gps.forEach(g=>{if(g.sim===id)g.sim=null});S.sims=S.sims.filter(x=>x.id!==id);addLog('Eliminación SIM','','','','',s.num+' · ICCID '+s.iccid)},'Eliminar','Se eliminará la SIM. El historial se conserva.')}
-const ROLES={Propietario:'Todo, incluidas las cuentas',Administrador:'Opera y puede eliminar',Operador:'Registra y opera; no elimina',Consulta:'Solo lectura'};
-const meU=()=>S.users.find(u=>u.id===S.me);
-const role=()=>meU()?meU().role:(S.users.length?'Consulta':'Propietario');
-const can=k=>{const r=role();return k==='owner'?r==='Propietario':k==='acc'||k==='del'?r==='Propietario'||r==='Administrador':r!=='Consulta'};
-const RK={Propietario:3,Administrador:2,Operador:1,Consulta:0};
-const RO=()=>S.users.length?Object.keys(RK).filter(r=>RK[r]<RK[role()]).map(x=>[x,x+' · '+ROLES[x]]):[['Propietario','Propietario · '+ROLES.Propietario]];
-function newAcc(){form('Nueva cuenta',[{l:'Nombre completo',r:1},{l:'Correo',t:'email',r:1},{l:'Contraseña (mín. 6)',t:'password',r:1},{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{
- if(!RO().some(o=>o[0]===v[3]))return 'Rol no permitido';
- const em=v[1].toLowerCase();if(S.users.some(u=>u.email===em))return 'Ya existe esa cuenta';
- if(v[2].length<6)return 'Contraseña muy corta';
- if(!fbApp)return 'Firebase no disponible';
- try{const sec=firebase.initializeApp(firebaseConfig,'sec_'+Date.now()),cred=await sec.auth().createUserWithEmailAndPassword(em,v[2]);await fbDb.collection('users').doc(cred.user.uid).set({name:v[0],email:em,role:v[3],scopeWh:'all'});await sec.delete()}
- catch(e){return e.message||'No se pudo crear la cuenta'}
-},'Crear cuenta','','acc')}
-function accRole(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');form('Cambiar rol',[{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{if(!RO().some(o=>o[0]===v[0]))return 'Rol no permitido';if(fbDb)await fbDb.collection('users').doc(id).update({role:v[0]});u.role=v[0]},'Guardar','','acc')}
-function accWh(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');const opts=[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]));form('Almacén asignado a '+esc(u.name),[{l:'Almacén visible',t:'select',r:1,opts}],async v=>{if(fbDb)await fbDb.collection('users').doc(id).update({scopeWh:v[0]});u.scopeWh=v[0]},'Guardar','El usuario solo verá los datos de ese almacén.','acc')}
-function accPw(id){const u=S.users.find(x=>x.id===id);if(!u||u.id!==S.me)return toast('Solo puedes cambiar tu propia contraseña desde tu sesión');form('Nueva contraseña',[{l:'Contraseña (mín. 6)',t:'password',r:1}],async v=>{if(v[0].length<6)return 'Contraseña muy corta';try{await fbAuth.currentUser.updatePassword(v[0]);toast('Contraseña actualizada')}catch(e){return e.message}},'Guardar','','acc')}
-function accDel(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return;form('Eliminar cuenta',[],async()=>{if(fbDb)await fbDb.collection('users').doc(id).delete();S.users=S.users.filter(x=>x.id!==id)},'Eliminar','La cuenta dejará de tener acceso a la app.','acc')}
-function delVeh(id){const v=V(id),g=v.gps&&G(v.gps),F=g?[{l:'Almacén del GPS',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]}]:[];form('Eliminar vehículo · '+esc(v.code),F,vv=>{if(g){g.wh=vv[0];g.status=vv[1];const s=g.sim&&SM(g.sim);if(s&&vv[2]==='disp'){s.status='Disponible';g.sim=null}if(s&&vv[2]==='susp')s.status='Suspendida';addLog('Desinstalación',v.code,g.imei,'','Vehículo eliminado','GPS a '+wn(vv[0])+' ('+vv[1]+')')}S.veh=S.veh.filter(x=>x.id!==id);addLog('Eliminación vehículo',v.code,'','','',v.placa+' · '+v.cliente)},'Eliminar','Se eliminará el vehículo '+esc(v.code)+' ('+esc(v.placa)+').'+(g?' El GPS volverá al inventario.':''))}
 function newCompany(){form('Nueva empresa',[{l:'Nombre o razón social',r:1},{l:'RNC / Cédula'},{l:'Teléfono',t:'tel'},{l:'Correo',t:'email'},{l:'Dirección',t:'textarea'}],v=>{if(!v[0].trim())return 'Nombre requerido';S.companies.push({id:uid(),name:v[0].trim(),rnc:v[1],tel:v[2],email:v[3],address:v[4]});addLog('Alta empresa','','','','',v[0])},'Crear empresa')}
 function editCompany(id){const c=S.companies.find(x=>x.id===id);if(!c)return;form('Editar empresa',[{l:'Nombre',r:1,val:c.name},{l:'RNC / Cédula',val:c.rnc||''},{l:'Teléfono',t:'tel',val:c.tel||''},{l:'Correo',t:'email',val:c.email||''},{l:'Dirección',t:'textarea',val:c.address||''}],v=>{c.name=v[0].trim();c.rnc=v[1];c.tel=v[2];c.email=v[3];c.address=v[4];addLog('Edición empresa','','','','',c.name)},'Guardar')}
 function deleteCompany(id){if(!can('del'))return toast('Sin permiso');const c=S.companies.find(x=>x.id===id);if(!c)return;form('Eliminar empresa',[],()=>{S.companies=S.companies.filter(x=>x.id!==id);S.veh.forEach(v=>{if(v.companyId===id)v.companyId=null});S.invoices=S.invoices.filter(i=>i.companyId!==id);addLog('Eliminación empresa','','','','',c.name)},'Eliminar','Se eliminará "'+esc(c.name)+'" y sus facturas. Los vehículos quedan sin empresa.')}
+
+/* ---------- Detalle empresa + inventario + facturación ---------- */
 function compDetail(id){
  const c=S.companies.find(x=>x.id===id);if(!c)return;
  const vs=S.veh.filter(v=>v.companyId===id),invs=S.invoices.filter(i=>i.companyId===id).sort((a,b)=>b.date.localeCompare(a.date));
- modal(`<div class="sheet-head"><h3>${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv">${c.rnc?`<div><span>RNC / Cédula</span><b>${esc(c.rnc)}</b></div>`:''}${c.tel?`<div><span>Teléfono</span><b>${esc(c.tel)}</b></div>`:''}${c.email?`<div><span>Correo</span><b>${esc(c.email)}</b></div>`:''}${c.address?`<div><span>Dirección</span><b style="text-align:right">${esc(c.address)}</b></div>`:''}</div>${secTitle('Vehículos ('+vs.length+')')}<div class="card" style="margin-bottom:12px">${vs.length?vs.map(v=>`<div class="row" onclick="closeM();vehSheet('${v.id}')"><div class="row-main"><div class="row-t">${esc(v.code)} · ${esc(v.placa)}</div><div class="row-s">${esc(v.marca)} ${esc(v.modelo)} · ${v.gps&&G(v.gps)?'GPS '+esc(G(v.gps).imei):'sin GPS'}</div></div><div class="row-r chev">›</div></div>`).join(''):'<div class="empty">Sin vehículos</div>'}</div><div class="actions" style="margin-bottom:12px"><button class="btn primary" onclick="closeM();invoiceModal('${id}')">🧾 Nueva factura</button><button class="btn" onclick="closeM();companyInventoryMenu('${id}')">📦 Inventario</button><button class="btn ghost full" onclick="closeM();editCompany('${id}')">Editar empresa</button></div>${secTitle('Facturas ('+invs.length+')')}<div class="card" style="margin-bottom:12px">${invs.length?invs.map(i=>`<div class="row" onclick="closeM();invoiceView('${i.id}')"><div class="row-ic">🧾</div><div class="row-main"><div class="row-t">#${esc(i.number)}</div><div class="row-s">${esc(i.date)} · ${esc(i.status)}</div></div><div class="row-r"><b>$${Number(i.total||0).toFixed(2)}</b></div></div>`).join(''):'<div class="empty">Sin facturas</div>'}</div><div class="actions"><button class="btn danger full" onclick="deleteCompany('${id}')">Eliminar empresa</button></div>`);
-}
-function invoiceModal(companyId){
- const c=S.companies.find(x=>x.id===companyId);if(!c)return;
- const vs=S.veh.filter(v=>v.companyId===companyId);if(!vs.length)return toast('La empresa no tiene vehículos');
- const lastInv=S.invoices.filter(i=>i.companyId===companyId).sort((a,b)=>b.date.localeCompare(a.date))[0];
- const defPrice=lastInv&&lastInv.items[0]?lastInv.items[0].price:500;
- const dueD=new Date(Date.now()+7*86400000),dueStr=new Date(dueD-dueD.getTimezoneOffset()*6e4).toISOString().slice(0,10);
- const rows=vs.map(v=>{const g=v.gps&&G(v.gps);return `<div class="row" style="cursor:default;padding:10px 0"><input type="checkbox" id="ivc_${v.id}" checked onchange="invCalc()" style="width:18px;height:18px;accent-color:var(--accent)"><div class="row-main"><div class="row-t">${esc(v.code)} · ${esc(v.placa)}</div><div class="row-s">${esc(v.marca)} ${esc(v.modelo)}${g?' · GPS '+esc(g.imei):''}</div></div><input type="number" id="ivp_${v.id}" class="input" style="width:88px;padding:8px;text-align:right" value="${defPrice}" min="0" step="1" oninput="invCalc()"></div>`}).join('');
- modal(`<div class="sheet-head"><h3>Nueva factura</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Cliente</span><b>${esc(c.name)}</b></div></div>${secTitle('Vehículos a facturar')}<div class="card" style="padding:0 12px;margin-bottom:12px">${rows}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px"><label class="field" style="margin:0"><span>Fecha</span><input id="iv_date" type="date" class="input" value="${today()}"></label><label class="field" style="margin:0"><span>Vencimiento</span><input id="iv_due" type="date" class="input" value="${dueStr}"></label></div><label class="field"><span>ITBIS</span><select id="iv_tax" class="select" onchange="invCalc()"><option value="0">Sin ITBIS (0%)</option><option value="16">ITBIS 16%</option><option value="18" selected>ITBIS 18%</option></select></label><label class="field"><span>Notas</span><textarea id="iv_notes" class="textarea" rows="2" placeholder="Opcional"></textarea></label><div class="kv" style="margin:10px 0"><div><span>Subtotal</span><b id="iv_sub">—</b></div><div><span>ITBIS</span><b id="iv_taxv">—</b></div><div><span>Total</span><b id="iv_tot" style="font-size:20px">—</b></div></div><div class="actions"><button class="btn ghost" onclick="closeM()">Cancelar</button><button class="btn primary" onclick="saveInvoice('${companyId}')">Generar factura</button></div>`);
- window._invCompanyId=companyId;invCalc();
-}
-function invCalc(){
- const cid=window._invCompanyId;if(!cid)return;
- const vs=S.veh.filter(v=>v.companyId===cid);let sub=0;
- vs.forEach(v=>{const ck=document.getElementById('ivc_'+v.id),pr=document.getElementById('ivp_'+v.id);if(ck&&ck.checked&&pr)sub+=parseFloat(pr.value)||0});
- const rate=parseFloat(document.getElementById('iv_tax').value)||0,tax=sub*rate/100,tot=sub+tax;
- document.getElementById('iv_sub').textContent='$'+sub.toFixed(2);
- document.getElementById('iv_taxv').textContent='$'+tax.toFixed(2);
- document.getElementById('iv_tot').textContent='$'+tot.toFixed(2);
-}
-function saveInvoice(companyId){
- const c=S.companies.find(x=>x.id===companyId);if(!c)return;
- const vs=S.veh.filter(v=>v.companyId===companyId),items=[];
- vs.forEach(v=>{const ck=document.getElementById('ivc_'+v.id),pr=document.getElementById('ivp_'+v.id);if(ck&&ck.checked){const price=parseFloat(pr.value)||0,g=v.gps&&G(v.gps);items.push({vehId:v.id,desc:`Servicio de monitoreo GPS — ${v.code} · ${v.placa} · ${v.marca} ${v.modelo}${g?' · IMEI '+g.imei:''}`,qty:1,price})}});
- if(!items.length)return toast('Selecciona al menos un vehículo');
- const date=document.getElementById('iv_date').value||today(),due=document.getElementById('iv_due').value||'',taxRate=parseFloat(document.getElementById('iv_tax').value)||0,notes=document.getElementById('iv_notes').value.trim();
- const sub=items.reduce((s,i)=>s+i.qty*i.price,0),tax=sub*taxRate/100,total=sub+tax;
- S.seqInv=(S.seqInv||0)+1;
- const number='F-'+String(S.seqInv).padStart(4,'0');
- const inv={id:uid(),number,companyId,date,dueDate:due,items,subtotal:sub,taxRate,tax,total,notes,status:'Emitida',createdAt:Date.now()};
- S.invoices.push(inv);
- addLog('Factura emitida','','','','',number+' · '+c.name+' · $'+total.toFixed(2),date);
- closeM();commit();setTimeout(()=>invoiceView(inv.id),120);
-}
-function invoiceView(id){
- const inv=S.invoices.find(x=>x.id===id);if(!inv)return;
- const c=S.companies.find(x=>x.id===inv.companyId)||{name:'—'};
- const rows=inv.items.map(i=>`<div class="row" style="cursor:default"><div class="row-main"><div class="row-t" style="font-size:13px;font-weight:500;white-space:normal">${esc(i.desc)}</div></div><div class="row-r"><b>$${(i.qty*i.price).toFixed(2)}</b></div></div>`).join('');
- modal(`<div class="sheet-head"><h3>Factura ${esc(inv.number)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv"><div><span>Cliente</span><b>${esc(c.name)}</b></div><div><span>Fecha</span><b>${esc(inv.date)}</b></div>${inv.dueDate?`<div><span>Vencimiento</span><b>${esc(inv.dueDate)}</b></div>`:''}<div><span>Estado</span>${pill(inv.status==='Pagada'?'Activo':inv.status)}</div></div>${secTitle('Detalle')}<div class="card" style="margin-bottom:10px">${rows}</div><div class="kv"><div><span>Subtotal</span><b>$${inv.subtotal.toFixed(2)}</b></div><div><span>ITBIS (${inv.taxRate}%)</span><b>$${inv.tax.toFixed(2)}</b></div><div><span>Total</span><b style="font-size:20px">$${inv.total.toFixed(2)}</b></div></div>${inv.notes?`<p style="font-size:12px;color:var(--text-2);margin:0 0 10px">${esc(inv.notes)}</p>`:''}<div class="actions"><button class="btn primary" onclick="invoicePrint('${inv.id}')">🖨 Imprimir</button><button class="btn" onclick="invoicePdf('${inv.id}')">PDF</button><button class="btn ghost" onclick="toggleInvoicePaid('${inv.id}')">${inv.status==='Pagada'?'Marcar emitida':'Marcar pagada'}</button><button class="btn danger" onclick="deleteInvoice('${inv.id}')">Eliminar</button></div>`);
-}
-function toggleInvoicePaid(id){const inv=S.invoices.find(x=>x.id===id);if(!inv)return;inv.status=inv.status==='Pagada'?'Emitida':'Pagada';addLog('Factura '+(inv.status==='Pagada'?'pagada':'reabierta'),'','','','',inv.number);commit();invoiceView(id)}
-function deleteInvoice(id){const inv=S.invoices.find(x=>x.id===id);if(!inv)return;form('Eliminar factura '+esc(inv.number),[],()=>{S.invoices=S.invoices.filter(x=>x.id!==id);addLog('Eliminación factura','','','','',inv.number)},'Eliminar','Se eliminará la factura '+esc(inv.number)+'.')}
-function invoicePrint(id){
- const inv=S.invoices.find(x=>x.id===id);if(!inv)return;
- const c=S.companies.find(x=>x.id===inv.companyId)||{};
- const rows=inv.items.map(i=>`<tr><td>${i.qty}</td><td>${esc(i.desc)}</td><td style="text-align:right">$${i.price.toFixed(2)}</td><td style="text-align:right">$${(i.qty*i.price).toFixed(2)}</td></tr>`).join('');
- $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Factura ${esc(inv.number)}</h2><p>Fecha: ${esc(inv.date)}${inv.dueDate?' · Vence: '+esc(inv.dueDate):''} · Estado: ${esc(inv.status)}</p><h3>Cliente</h3><p><b>${esc(c.name||'—')}</b>${c.rnc?' · RNC/Cédula: '+esc(c.rnc):''}<br>${esc(c.address||'')}${c.tel?' · Tel: '+esc(c.tel):''}${c.email?' · '+esc(c.email):''}</p><h3>Detalle</h3><table><thead><tr><th>Cant</th><th>Descripción</th><th style="text-align:right">Precio</th><th style="text-align:right">Importe</th></tr></thead><tbody>${rows}</tbody></table><p style="margin-top:12px;text-align:right">Subtotal: $${inv.subtotal.toFixed(2)} · ITBIS (${inv.taxRate}%): $${inv.tax.toFixed(2)} · <b>TOTAL: $${inv.total.toFixed(2)}</b></p>${inv.notes?'<p>Notas: '+esc(inv.notes)+'</p>':''}`;
- closeM();setTimeout(()=>window.print(),120);
-}
-function invoicePdf(id){
- const inv=S.invoices.find(x=>x.id===id);if(!inv||!window.jspdf)return;
- const c=S.companies.find(x=>x.id===inv.companyId)||{};
- const {jsPDF}=window.jspdf,doc=new jsPDF();
- doc.setFontSize(16);doc.text('GPS ON REAL TIME',14,18);
- doc.setFontSize(12);doc.text('Factura '+inv.number,14,28);
- doc.setFontSize(10);
- doc.text('Fecha: '+inv.date+(inv.dueDate?'  Vence: '+inv.dueDate:''),14,36);
- doc.text('Cliente: '+(c.name||'—'),14,42);
- if(c.rnc)doc.text('RNC/Cedula: '+c.rnc,14,48);
- if(c.tel)doc.text('Tel: '+c.tel,14,54);
- const startY=c.tel?60:52;
- doc.autoTable({startY,head:[['Cant','Descripcion','Precio','Importe']],body:inv.items.map(i=>[i.qty,i.desc,'$'+i.price.toFixed(2),'$'+(i.qty*i.price).toFixed(2)]),styles:{fontSize:8}});
- const y=doc.lastAutoTable.finalY+10;
- doc.text('Subtotal: $'+inv.subtotal.toFixed(2),140,y);
- doc.text('ITBIS ('+inv.taxRate+'%): $'+inv.tax.toFixed(2),140,y+6);
- doc.setFontSize(12);doc.text('TOTAL: $'+inv.total.toFixed(2),140,y+14);
- if(inv.notes)doc.text('Notas: '+inv.notes,14,y+24,{maxWidth:110});
- doc.save('Factura_'+inv.number+'.pdf');
-}
-function saveFile(name,data,type){
- try{
-   const blob=data instanceof Blob?data:new Blob([data],{type:type||'application/octet-stream'});
-   const url=URL.createObjectURL(blob),a=document.createElement('a');
-   a.href=url;a.download=name;document.body.appendChild(a);a.click();
-   setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},600);
-   toast('Archivo generado: '+name);
- }catch(e){toast('No se pudo guardar el archivo')}
-}
-function invMenu(whId){
- const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
- modal(`<div class="sheet-head"><h3>Inventario · ${esc(w.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><p style="font-size:13px;color:var(--text-2);margin:0 0 12px">Genera el inventario de GPS de este almacén.</p><div class="actions"><button class="btn primary" onclick="closeM();invPrint('${whId}')">🖨 Imprimir / PDF</button><button class="btn" onclick="closeM();invExcel('${whId}')">📊 Excel</button><button class="btn ghost full" onclick="closeM()">Cerrar</button></div>`);
-}
-function invPrint(whId){
- const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
- const list=S.gps.filter(g=>g.wh===whId&&g.status!=='Instalado');
- const rows=list.map(g=>`<tr><td>${esc(g.imei)}</td><td>${esc(g.model)}</td><td>${esc(g.status)}</td><td>${g.sim&&SM(g.sim)?esc(SM(g.sim).num):'—'}</td></tr>`).join('');
- $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Inventario · ${esc(w.name)}</h2><p>Fecha: ${esc(today())} · Total: ${list.length}</p><table><thead><tr><th>IMEI</th><th>Modelo</th><th>Estado</th><th>SIM</th></tr></thead><tbody>${rows}</tbody></table>`;
- setTimeout(()=>window.print(),120);
-}
-function invExcel(whId){
- const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
- const list=S.gps.filter(g=>g.wh===whId&&g.status!=='Instalado');
- if(!list.length)return toast('Sin GPS en este almacén');
- const wb=XLSX.utils.book_new(),ws=XLSX.utils.json_to_sheet(list.map(g=>({IMEI:g.imei,Modelo:g.model,Estado:g.status,SIM:g.sim&&SM(g.sim)?SM(g.sim).num:'',Notas:g.notes||''})));
- ws['!cols']=[{wch:18},{wch:18},{wch:24},{wch:14},{wch:30}];
- XLSX.utils.book_append_sheet(wb,ws,'Inventario');
- saveFile('inventario-'+w.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+ modal(`<div class="sheet-head"><h3>${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div><div class="kv">${c.rnc?`<div><span>RNC / Cédula</span><b>${esc(c.rnc)}</b></div>`:''}${c.tel?`<div><span>Teléfono</span><b>${esc(c.tel)}</b></div>`:''}${c.email?`<div><span>Correo</span><b>${esc(c.email)}</b></div>`:''}${c.address?`<div><span>Dirección</span><b style="text-align:right">${esc(c.address)}</b></div>`:''}</div>${secTitle('Vehículos ('+vs.length+')')}<div class="card" style="margin-bottom:12px">${vs.length?vs.map(v=>`<div class="row" onclick="closeM();vehSheet('${v.id}')"><div class="row-main"><div class="row-t">${esc(v.code)} · ${esc(v.placa)}</div><div class="row-s">${esc(v.marca)} ${esc(v.modelo)} · ${v.gps&&G(v.gps)?'GPS '+esc(G(v.gps).imei):'sin GPS'}</div></div><div class="row-r chev">›</div></div>`).join(''):'<div class="empty">Sin vehículos</div>'}</div><div class="actions" style="margin-bottom:12px"><button class="btn primary" onclick="closeM();invoiceModal('${id}')">🧾 Nueva factura</button><button class="btn" onclick="closeM();companyInventoryMenu('${id}')">📦 Inventario</button><button class="btn ghost full" onclick="closeM();editCompany('${id}')">Editar empresa</button><button class="btn danger full" onclick="closeM();deleteCompany('${id}')">Eliminar empresa</button></div>${secTitle('Facturas ('+invs.length+')')}<div class="card" style="margin-bottom:12px">${invs.length?invs.map(i=>`<div class="row" onclick="closeM();invoiceView('${i.id}')"><div class="row-ic">🧾</div><div class="row-main"><div class="row-t">#${esc(i.number)}</div><div class="row-s">${esc(i.date)} · ${esc(i.status)}</div></div><div class="row-r"><b>$${Number(i.total||0).toFixed(2)}</b></div></div>`).join(''):'<div class="empty">Sin facturas</div>'}</div>`);
 }
 function companyInventoryMenu(companyId){
  const c=S.companies.find(x=>x.id===companyId)||{name:'Empresa'};
@@ -890,6 +819,172 @@ function invExcelCompany(companyId){
  XLSX.utils.book_append_sheet(wb,ws,'Inventario');
  saveFile('inventario-'+c.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
 }
+
+/* ---------- Inventario por almacén (faltaba) ---------- */
+function invMenu(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  modal(`<div class="sheet-head"><h3>Inventario · ${esc(w.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <div class="actions">
+      <button class="btn primary" onclick="closeM();invPrint('${whId}')">🖨 Imprimir / PDF</button>
+      <button class="btn" onclick="closeM();invExcel('${whId}')">📊 Excel</button>
+      <button class="btn ghost full" onclick="closeM()">Cerrar</button>
+    </div>`);
+}
+function invPrint(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  const gs=S.gps.filter(g=>g.wh===whId);
+  const rows=gs.map(g=>{const s=g.sim&&SM(g.sim);return `<tr><td>${esc(g.imei)}</td><td>${esc(g.model)}</td><td>${esc(g.status)}</td><td>${s?esc(s.num):'—'}</td><td>${esc(g.notes||'')}</td></tr>`}).join('');
+  $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Inventario · ${esc(w.name)}</h2><p>Fecha: ${esc(today())} · Equipos: ${gs.length}</p><table><thead><tr><th>IMEI</th><th>Modelo</th><th>Estado</th><th>SIM</th><th>Notas</th></tr></thead><tbody>${rows}</tbody></table>`;
+  setTimeout(()=>window.print(),120);
+}
+function invExcel(whId){
+  const w=S.wh.find(x=>x.id===whId)||{name:'Almacén'};
+  const gs=S.gps.filter(g=>g.wh===whId);
+  if(!gs.length)return toast('Sin equipos');
+  const wb=XLSX.utils.book_new(),
+    ws=XLSX.utils.json_to_sheet(gs.map(g=>{const s=g.sim&&SM(g.sim);return {IMEI:g.imei,Modelo:g.model,Estado:g.status,SIM:s?s.num:'',ICCID:s?s.iccid:'',Notas:g.notes||''}}));
+  XLSX.utils.book_append_sheet(wb,ws,'Inventario');
+  saveFile('inventario-'+w.name.replace(/\s+/g,'_')+'-'+today()+'.xlsx',XLSX.write(wb,{bookType:'xlsx',type:'array'}),XT);
+}
+
+/* ---------- Facturación (faltaba) ---------- */
+function invoiceModal(companyId){
+  const c=S.companies.find(x=>x.id===companyId);
+  if(!c)return toast('Empresa no encontrada');
+  const nextNum='F-'+String((S.seqInv||0)+1).padStart(4,'0');
+  window._invCompany=companyId;
+  window._invNum=nextNum;
+  window._invDraft={items:[{desc:'Servicio GPS mensual',qty:1,price:0}]};
+  invoiceRender();
+}
+function invoiceRender(){
+  const c=S.companies.find(x=>x.id===window._invCompany)||{name:''};
+  const items=window._invDraft.items;
+  const total=items.reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+  const rows=items.map((it,idx)=>`
+    <div style="display:grid;grid-template-columns:1fr 60px 90px 30px;gap:6px;margin-bottom:6px">
+      <input class="input" value="${esc(it.desc)}" oninput="invDraftSet(${idx},'desc',this.value)" placeholder="Descripción">
+      <input class="input" type="number" min="0" value="${esc(it.qty)}" oninput="invDraftSet(${idx},'qty',this.value)" placeholder="Cant">
+      <input class="input" type="number" min="0" step="0.01" value="${esc(it.price)}" oninput="invDraftSet(${idx},'price',this.value)" placeholder="Precio">
+      <button class="icon-btn" onclick="invDraftDel(${idx})">✕</button>
+    </div>`).join('');
+  modal(`<div class="sheet-head"><h3>Nueva factura · ${esc(c.name)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <label class="field"><span>Número</span><input id="invNum" class="input" value="${esc(window._invNum)}" oninput="window._invNum=this.value"></label>
+    <label class="field"><span>Fecha</span><input id="invDate" type="date" class="input" value="${today()}"></label>
+    ${rows}
+    <button class="btn sm" onclick="invDraftAdd()" style="margin-bottom:10px">+ Agregar línea</button>
+    <div style="text-align:right;font-weight:700;margin-bottom:10px">Total: $${total.toFixed(2)}</div>
+    <label class="field"><span>Notas</span><textarea id="invNotes" class="textarea" rows="2"></textarea></label>
+    <div class="actions">
+      <button class="btn ghost" onclick="closeM()">Cancelar</button>
+      <button class="btn primary" onclick="invoiceSave()">Guardar factura</button>
+    </div>`);
+}
+function invDraftSet(idx,key,val){window._invDraft.items[idx][key]=(key==='desc')?val:Number(val)||0;invoiceRender()}
+function invDraftAdd(){window._invDraft.items.push({desc:'',qty:1,price:0});invoiceRender()}
+function invDraftDel(idx){window._invDraft.items.splice(idx,1);if(!window._invDraft.items.length)window._invDraft.items.push({desc:'',qty:1,price:0});invoiceRender()}
+function invoiceSave(){
+  const num=(document.getElementById('invNum').value||'').trim();
+  const date=document.getElementById('invDate').value||today();
+  const notes=(document.getElementById('invNotes').value||'').trim();
+  if(!num)return toast('Número requerido');
+  if(S.invoices.some(i=>i.number===num))return toast('Ese número ya existe');
+  const items=window._invDraft.items.filter(i=>String(i.desc||'').trim());
+  if(!items.length)return toast('Agrega al menos una línea');
+  const total=items.reduce((a,i)=>a+(Number(i.qty)||0)*(Number(i.price)||0),0);
+  const id=uid();
+  S.seqInv=(S.seqInv||0)+1;
+  const company=S.companies.find(x=>x.id===window._invCompany);
+  S.invoices.push({id,companyId:window._invCompany,number:num,date,items,total,notes,status:'Emitida',by:(meU()?meU().name:'—')});
+  addLog('Factura '+num,'','','','','Empresa: '+(company?company.name:''),date);
+  closeM();commit();toast('Factura guardada');
+}
+function invoiceView(invId){
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  const c=S.companies.find(x=>x.id===inv.companyId)||{name:'—'};
+  const rows=(inv.items||[]).map(i=>`<tr><td>${esc(i.desc)}</td><td>${i.qty}</td><td>$${Number(i.price).toFixed(2)}</td><td>$${(Number(i.qty)*Number(i.price)).toFixed(2)}</td></tr>`).join('');
+  modal(`<div class="sheet-head"><h3>Factura #${esc(inv.number)}</h3><button class="icon-btn" onclick="closeM()">✕</button></div>
+    <div class="kv">
+      <div><span>Empresa</span><b>${esc(c.name)}</b></div>
+      <div><span>Fecha</span><b>${esc(inv.date)}</b></div>
+      <div><span>Estado</span>${pill(inv.status||'Emitida')}</div>
+      <div><span>Total</span><b>$${Number(inv.total).toFixed(2)}</b></div>
+    </div>
+    <table style="width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px">
+      <thead><tr style="background:var(--surface-2)"><th style="padding:6px;text-align:left">Descripción</th><th style="padding:6px">Cant</th><th style="padding:6px">Precio</th><th style="padding:6px">Subtotal</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>
+    ${inv.notes?`<p style="font-size:13px;color:var(--text-2)">${esc(inv.notes)}</p>`:''}
+    <div class="actions">
+      <button class="btn primary" onclick="invoicePrint('${invId}')">🖨 Imprimir</button>
+      <button class="btn danger" onclick="invoiceDelete('${invId}')">Eliminar</button>
+    </div>`);
+}
+function invoicePrint(invId){
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  const c=S.companies.find(x=>x.id===inv.companyId)||{name:'—'};
+  const rows=(inv.items||[]).map(i=>`<tr><td>${esc(i.desc)}</td><td>${i.qty}</td><td>$${Number(i.price).toFixed(2)}</td><td>$${(Number(i.qty)*Number(i.price)).toFixed(2)}</td></tr>`).join('');
+  $('#pr').innerHTML=`<h1>GPS ON REAL TIME</h1><h2>Factura #${esc(inv.number)}</h2><p>Fecha: ${esc(inv.date)} · Empresa: ${esc(c.name)}${c.rnc?' · RNC: '+esc(c.rnc):''}</p><table><thead><tr><th>Descripción</th><th>Cant</th><th>Precio</th><th>Subtotal</th></tr></thead><tbody>${rows}</tbody></table><p style="text-align:right;font-weight:700">Total: $${Number(inv.total).toFixed(2)}</p>${inv.notes?`<p>${esc(inv.notes)}</p>`:''}`;
+  setTimeout(()=>window.print(),120);
+}
+function invoiceDelete(invId){
+  if(!can('del'))return toast('Sin permiso');
+  const inv=S.invoices.find(i=>i.id===invId);if(!inv)return;
+  form('Eliminar factura',[ ],()=>{
+    S.invoices=S.invoices.filter(i=>i.id!==invId);
+    addLog('Eliminación factura',inv.number,'','','','');
+  },'Eliminar','Se eliminará la factura #'+esc(inv.number)+'.');
+}
+
+/* ---------- Operaciones de dispositivos ---------- */
+function asSim(id){const a=S.sims.filter(s=>s.status==='Disponible');if(!a.length)return toast('No hay SIMs disponibles');form('Asignar SIM',[{l:'SIM disponible',t:'select',r:1,search:1,opts:a.map(s=>[s.id,s.num+' · '+s.op+' · '+s.iccid])}],v=>{const g=G(id),s=SM(v[0]);g.sim=s.id;s.status='Activa en GPS';addLog('Asignación SIM','',g.imei,'','',s.num)})}
+function unSim(id){form('Quitar SIM',[{l:'La SIM pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}],v=>{const g=G(id),s=SM(g.sim);s.status=v[0];addLog('Retiro SIM','',g.imei,'','',s.num+' → '+v[0]);g.sim=null})}
+function trf(id){const g=G(id);form('Transferir almacén',[{l:'Almacén destino',t:'select',r:1,opts:S.wh.filter(w=>w.id!==g.wh).map(w=>[w.id,w.name])},{l:'Responsable',r:1},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const f=wn(g.wh);g.wh=v[0];addLog('Transferencia','',g.imei,v[1],'',f+' → '+wn(v[0]),v[2])})}
+function stF(id){const g=G(id);form('Cambiar estado',[{l:'Estado',t:'select',opts:['Disponible (Nuevo)','Disponible (Reacondicionado)','Desinstalado','En Revisión / Dañado','Perdido'].map(x=>[x,x])}],v=>{addLog('Cambio de estado','',g.imei,'','',g.status+' → '+v[0]);g.status=v[0]})}
+function sendSD(){const ids=[...sel].filter(i=>G(i)&&isAv(G(i)));if(!ids.length)return toast('Selecciona al menos un GPS disponible');form('Enviar a Santo Domingo ('+ids.length+')',[{l:'Fecha',t:'date',val:today(),r:1},{l:'Mensajero / Empresa',t:'select',r:1,opts:['Caribe Tours','Metro','Mensajero interno','Otro'].map(x=>[x,x])},{l:'Guía / Nota',r:1}],v=>{ids.forEach(i=>{const g=G(i);S.ship.push({id:uid(),gps:i,date:v[0],carrier:v[1],note:v[2],status:'En tránsito',prev:g.status,from:g.wh});g.status='Enviado a Santo Domingo';addLog('Envío a Santo Domingo','',g.imei,v[1],'',v[2],v[0])});sel.clear()},'Enviar')}
+function recv(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Confirmar recepción',[{l:'Almacén destino',t:'select',r:1,opts:WO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=v[0];g.status=s.prev;s.status='Recibido';addLog('Recepción Santo Domingo','',g.imei,s.carrier,'','Destino: '+wn(v[0]),v[1])})}
+function ret(id){const s=S.ship.find(x=>x.id===id),g=G(s.gps);form('Devolver a DFC Santiago',[{l:'Fecha',t:'date',val:today(),r:1}],v=>{g.wh=s.from;g.status=s.prev;s.status='Devuelto';addLog('Devolución a DFC Santiago','',g.imei,s.carrier,'','',v[0])})}
+const gOpts=w=>[['','— Seleccione —']].concat(S.gps.filter(g=>g.wh===w&&isAv(g)).map(g=>[g.id,`${g.imei} · ${g.model} · ${g.sim&&SM(g.sim)?SM(g.sim).num:'sin SIM'}`]));
+const ESTS=[['Desinstalado','Desinstalado'],['Disponible (Reacondicionado)','Disponible (Reacondicionado)'],['En Revisión / Dañado','En Revisión / Dañado']];
+const needT=()=>{if(!TO().length){toast('Registra un técnico activo primero');return true}};
+function inst(id){if(needT())return;const v0=V(id);form('Instalar GPS · '+v0.code,[{l:'Almacén',t:'select',r:1,opts:WO()},{l:'GPS disponible',t:'select',r:1,dep:0,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v[1]);g.status='Instalado';v0.gps=g.id;v0.status='Activo / Instalado';addLog('Instalación',v0.code,g.imei,TN(v[2]),'',v[4],v[3])})}
+function swap(id){if(needT())return;const v0=V(id);form('Cambiar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falla técnica','Daño eléctrico','Garantía','Actualización','Equipo mojado','Otro'].map(x=>[x,x])},{l:'Almacén destino del GPS viejo',t:'select',r:1,opts:WO()},{l:'Estado del GPS viejo',t:'select',opts:ESTS},{l:'¿Qué pasa con la SIM?',t:'select',opts:[['pasar','Pasar la misma SIM al GPS nuevo'],['dejar','Dejar la SIM en el viejo']]},{l:'Almacén del GPS nuevo',t:'select',r:1,opts:WO()},{l:'Nuevo GPS',t:'select',r:1,dep:4,search:1,opts:gOpts},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1}],v=>{const o=G(v0.gps),n=G(v[5]);o.wh=v[1];o.status=v[2];if(v[3]==='pasar'&&o.sim){n.sim=o.sim;o.sim=null}n.status='Instalado';v0.gps=n.id;addLog('Cambio de GPS',v0.code,o.imei+' → '+n.imei,TN(v[6]),v[0],'Equipo retirado a '+wn(v[1])+' ('+v[2]+')',v[7])})}
+function unin(id){if(needT())return;const v0=V(id);form('Desinstalar GPS · '+v0.code,[{l:'Motivo',t:'select',r:1,opts:['Falta de pago','Venta del vehículo','Fin de contrato','Cambio de proveedor','Vehículo en taller','Otro'].map(x=>[x,x])},{l:'Almacén al que regresa',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]},{l:'Técnico',t:'select',r:1,opts:TO()},{l:'Fecha',t:'date',val:today(),r:1},{l:'Observaciones',t:'textarea'}],v=>{const g=G(v0.gps),s=g.sim&&SM(g.sim);g.wh=v[1];g.status=v[2];if(s&&v[3]==='disp'){s.status='Disponible';g.sim=null}if(s&&v[3]==='susp')s.status='Suspendida';v0.gps=null;v0.status='Desinstalado';addLog('Desinstalación',v0.code,g.imei,TN(v[4]),v[0],v[6],v[5])})}
+function delGps(id){const g=G(id);if(g.status==='Instalado'||g.status==='Enviado a Santo Domingo')return toast('No se puede eliminar: está instalado o en tránsito');const s=g.sim&&SM(g.sim);form('Eliminar GPS',s?[{l:'La SIM '+esc(s.num)+' pasa a',t:'select',opts:[['Disponible','Disponible'],['Suspendida','Suspendida']]}]:[],v=>{if(s)s.status=v[0];S.gps=S.gps.filter(x=>x.id!==id);S.ship=S.ship.filter(x=>x.gps!==id);addLog('Eliminación GPS','',g.imei,'','',g.model+' · '+wn(g.wh))},'Eliminar','Se eliminará el dispositivo del inventario. El historial se conserva.')}
+function delSim(id){const s=SM(id);if(s.status==='Activa en GPS')return toast('Quita la SIM del GPS antes de eliminarla');form('Eliminar SIM',[],()=>{S.gps.forEach(g=>{if(g.sim===id)g.sim=null});S.sims=S.sims.filter(x=>x.id!==id);addLog('Eliminación SIM','','','','',s.num+' · ICCID '+s.iccid)},'Eliminar','Se eliminará la SIM. El historial se conserva.')}
+function delVeh(id){const v=V(id),g=v.gps&&G(v.gps),F=g?[{l:'Almacén del GPS',t:'select',r:1,opts:WO()},{l:'Estado del GPS',t:'select',opts:ESTS},{l:'Estado de la SIM',t:'select',opts:[['queda','Se queda en el GPS'],['disp','Pasa a SIM Disponible'],['susp','Marcar para Suspender']]}]:[];form('Eliminar vehículo · '+esc(v.code),F,vv=>{if(g){g.wh=vv[0];g.status=vv[1];const s=g.sim&&SM(g.sim);if(s&&vv[2]==='disp'){s.status='Disponible';g.sim=null}if(s&&vv[2]==='susp')s.status='Suspendida';addLog('Desinstalación',v.code,g.imei,'','Vehículo eliminado','GPS a '+wn(vv[0])+' ('+vv[1]+')')}S.veh=S.veh.filter(x=>x.id!==id);addLog('Eliminación vehículo',v.code,'','','',v.placa+' · '+v.cliente)},'Eliminar','Se eliminará el vehículo '+esc(v.code)+' ('+esc(v.placa)+').'+(g?' El GPS volverá al inventario.':''))}
+
+/* ---------- Roles ---------- */
+const ROLES={Propietario:'Todo, incluidas las cuentas',Administrador:'Opera y puede eliminar',Operador:'Registra y opera; no elimina',Consulta:'Solo lectura'};
+const meU=()=>S.users.find(u=>u.id===S.me);
+const role=()=>meU()?meU().role:(S.users.length?'Consulta':'Propietario');
+const can=k=>{const r=role();return k==='owner'?r==='Propietario':k==='acc'||k==='del'?r==='Propietario'||r==='Administrador':r!=='Consulta'};
+const RK={Propietario:3,Administrador:2,Operador:1,Consulta:0};
+const RO=()=>S.users.length?Object.keys(RK).filter(r=>RK[r]<RK[role()]).map(x=>[x,x+' · '+ROLES[x]]):[['Propietario','Propietario · '+ROLES.Propietario]];
+function newAcc(){form('Nueva cuenta',[{l:'Nombre completo',r:1},{l:'Correo',t:'email',r:1},{l:'Contraseña (mín. 6)',t:'password',r:1},{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{
+ if(!RO().some(o=>o[0]===v[3]))return 'Rol no permitido';
+ const em=v[1].toLowerCase();if(S.users.some(u=>u.email===em))return 'Ya existe esa cuenta';
+ if(v[2].length<6)return 'Contraseña muy corta';
+ if(!fbApp)return 'Firebase no disponible';
+ try{const sec=firebase.initializeApp(firebaseConfig,'sec_'+Date.now()),cred=await sec.auth().createUserWithEmailAndPassword(em,v[2]);await fbDb.collection('users').doc(cred.user.uid).set({name:v[0],email:em,role:v[3],scopeWh:'all'});await sec.delete()}
+ catch(e){return e.message||'No se pudo crear la cuenta'}
+},'Crear cuenta','','acc')}
+function accRole(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');form('Cambiar rol',[{l:'Rol',t:'select',r:1,opts:RO()}],async v=>{if(!RO().some(o=>o[0]===v[0]))return 'Rol no permitido';if(fbDb)await fbDb.collection('users').doc(id).update({role:v[0]});u.role=v[0]},'Guardar','','acc')}
+function accWh(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return toast('No puedes modificar esa cuenta');const opts=[['all','Todos los almacenes']].concat(S.wh.map(w=>[w.id,w.name]));form('Almacén asignado a '+esc(u.name),[{l:'Almacén visible',t:'select',r:1,opts}],async v=>{if(fbDb)await fbDb.collection('users').doc(id).update({scopeWh:v[0]});u.scopeWh=v[0]},'Guardar','El usuario solo verá los datos de ese almacén.','acc')}
+function accPw(id){const u=S.users.find(x=>x.id===id);if(!u||u.id!==S.me)return toast('Solo puedes cambiar tu propia contraseña desde tu sesión');form('Nueva contraseña',[{l:'Contraseña (mín. 6)',t:'password',r:1}],async v=>{if(v[0].length<6)return 'Contraseña muy corta';try{await fbAuth.currentUser.updatePassword(v[0]);toast('Contraseña actualizada')}catch(e){return e.message}},'Guardar','','acc')}
+function accDel(id){const u=S.users.find(x=>x.id===id);if(!u||RK[u.role]>=RK[role()])return;form('Eliminar cuenta',[],async()=>{if(fbDb)await fbDb.collection('users').doc(id).delete();S.users=S.users.filter(x=>x.id!==id)},'Eliminar','La cuenta dejará de tener acceso a la app.','acc')}
+
+/* ---------- Exportación / Backup ---------- */
+function saveFile(name,data,type){
+  try{
+    const blob=new Blob([data],{type});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download=name;
+    document.body.appendChild(a);a.click();
+    setTimeout(()=>{try{document.body.removeChild(a)}catch(e){};URL.revokeObjectURL(url)},500);
+  }catch(e){console.warn('saveFile',e);toast('No se pudo descargar el archivo')}
+}
 function exportAllExcel(){
  const wb=XLSX.utils.book_new();
  const add=(name,arr)=>{if(arr.length){const ws=XLSX.utils.json_to_sheet(arr);XLSX.utils.book_append_sheet(wb,ws,name.slice(0,31))}};
@@ -897,7 +992,7 @@ function exportAllExcel(){
  add('SIMs',S.sims.map(s=>({Numero:s.num,ICCID:s.iccid,Operadora:s.op,Plan:s.plan||'',Estado:s.status})));
  add('Vehiculos',S.veh.map(v=>({Codigo:v.code,Placa:v.placa,Marca:v.marca,Modelo:v.modelo,Anio:v.anio||'',VIN:v.vin,Cliente:v.cliente||'',GPS:v.gps&&G(v.gps)?G(v.gps).imei:'',Estado:v.status})));
  add('Empresas',S.companies.map(c=>({Nombre:c.name,RNC:c.rnc||'',Telefono:c.tel||'',Correo:c.email||'',Direccion:c.address||''})));
- add('Facturas',S.invoices.map(i=>({Numero:i.number,Fecha:i.date,Total:i.total,ITBIS:i.tax,Estado:i.status})));
+ add('Facturas',S.invoices.map(i=>({Numero:i.number,Fecha:i.date,Total:i.total,Estado:i.status})));
  add('Tecnicos',S.tech.map(t=>({Nombre:t.name,Telefono:t.tel||'',Zona:t.zone||'',Estado:t.status})));
  add('Historial',S.log.map(l=>({Fecha:l.date,Operacion:l.type,Vehiculo:l.veh||'',IMEI:l.imei||'',Tecnico:l.tech||'',Motivo:l.reason||'',Notas:l.notes||'',Por:l.by||''})));
  if(!wb.SheetNames.length)return toast('No hay datos para exportar');
